@@ -4,7 +4,7 @@ import { DEFAULT_PAGE_SETUP, type PageSetup, edgeText } from "../editor/pageSetu
 // The unsaved document survives a reload. Kept in localStorage.
 // shortcut: localStorage holds about 5 MB, so a document with many images is not kept
 // (the write fails quietly). Move to IndexedDB if that starts to matter.
-const KEY = "tipmytab.draft";
+const KEY = "dodgethedoc.draft";
 
 export interface Draft {
   name: string;

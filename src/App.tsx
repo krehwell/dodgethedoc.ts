@@ -23,7 +23,7 @@ export function App() {
   const [fileName, setFileName] = useState(initialDraft?.name ?? UNTITLED);
   const [dirty, setDirty] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [dark, setDark] = useState(() => localStorage.getItem("tipmytab.theme") === "dark");
+  const [dark, setDark] = useState(() => localStorage.getItem("dodgethedoc.theme") === "dark");
   const [panelOpen, setPanelOpen] = useState(true);
   const [panelTab, setPanelTab] = useState<PanelTab>("selection");
   const [page, setPage] = useState(1);
@@ -75,7 +75,7 @@ export function App() {
 
   // Dev only: lets the browser console and the checks in scripts/ reach the editor.
   useEffect(() => {
-    if (import.meta.env.DEV) Object.assign(window, { tipmytab: { editor, importDocx, exportDocx } });
+    if (import.meta.env.DEV) Object.assign(window, { dodgethedoc: { editor, importDocx, exportDocx } });
   }, [editor]);
 
   // Page setup -> the pagination layer.
@@ -106,11 +106,11 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
-    localStorage.setItem("tipmytab.theme", dark ? "dark" : "light");
+    localStorage.setItem("dodgethedoc.theme", dark ? "dark" : "light");
   }, [dark]);
 
   useEffect(() => {
-    document.title = `${dirty ? "• " : ""}${fileName} - tipmytab`;
+    document.title = `${dirty ? "• " : ""}${fileName} - dodgethedoc`;
   }, [dirty, fileName]);
 
   // Runs a file action and shows what went wrong instead of failing silently.

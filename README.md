@@ -1,19 +1,19 @@
 <div align="center">
-<img width="96" height="96" src="./public/favicon.svg" alt="tipmytab logo">
+<img width="96" height="96" src="./public/favicon.svg" alt="dodgethedoc.ts logo">
 
-# tipmytab
+# dodgethedoc.ts
 
 Word in a browser tab. Open a .docx, edit it on real pages, save it back. No server, no account. 📄✨
 
-[krehwell](https://krehwell.com) 👾 · [**Try it live**](https://tipmytab.netlify.app) 🚀 · [**Star it**](https://github.com/krehwell/tipmytab) ⭐
+[krehwell](https://krehwell.com) 👾 · [**Try it live**](https://dodgethedoc.netlify.app) 🚀 · [**Star it**](https://github.com/krehwell/dodgethedoc.ts) ⭐
 
 </div>
 
 <p align="center">
-  <a href="https://tipmytab.netlify.app"><img src="./docs/banner.png" width="820" alt="tipmytab editing lecture notes with a table"></a>
+  <a href="https://dodgethedoc.netlify.app"><img src="./docs/banner.png" width="820" alt="dodgethedoc editing lecture notes with a table"></a>
 </p>
 
-> If tipmytab saved you from opening Word, a ⭐ helps other people find it.
+> If dodgethedoc.ts saved you from opening Word, a ⭐ helps other people find it.
 
 ## ✨ Features
 

@@ -110,7 +110,7 @@ export async function exportDocx(content: JSONContent, setup: PageSetup): Promis
   const body = blocks(content.content ?? [], context);
 
   const document = new Document({
-    creator: "tipmytab",
+    creator: "dodgethedoc",
     styles: documentStyles(),
     numbering: {
       config: [

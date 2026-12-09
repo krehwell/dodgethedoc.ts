@@ -1,4 +1,4 @@
-# tipmytab
+# dodgethedoc.ts
 
 A Word-like .docx editor that runs fully in the browser. No server: it opens .docx files
 from disk, edits them on paged A4/Letter sheets, and saves .docx back to disk.
@@ -81,7 +81,7 @@ src/
 - Do not add a floated or absolutely positioned `::before` to empty paragraphs (the usual
   Tiptap placeholder CSS). The pagination layer styles empty paragraphs as `display: table`.
 - Keep the `extensions` array stable across React renders (see App.tsx).
-- `window.tipmytab` (dev only) exposes `editor`, `importDocx`, `exportDocx` for checks.
+- `window.dodgethedoc` (dev only) exposes `editor`, `importDocx`, `exportDocx` for checks.
 
 ## Known limits (`shortcut:` comments mark them in code)
 
