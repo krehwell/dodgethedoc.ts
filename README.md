@@ -52,7 +52,7 @@ Any static host works. Netlify: `bunx netlify-cli deploy --prod`.
 
 ## 🧱 Built with
 
-[Tiptap](https://tiptap.dev) (free editor), [tiptap-pagination-plus](https://github.com/RomikMakavana/tiptap-pagination-plus), [docx](https://docx.js.org), React, Vite, Bun. The code map and known limits are in [CLAUDE.md](./CLAUDE.md).
+[Tiptap](https://tiptap.dev) (free editor), [tiptap-pagination-plus](https://github.com/RomikMakavana/tiptap-pagination-plus), [docx](https://docx.js.org), React, Vite, Bun.
 
 ---
 
