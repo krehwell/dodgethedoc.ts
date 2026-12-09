@@ -1,0 +1,30 @@
+/* Word documents ask for "Calibri" by name. Computers without it (Linux, some Macs) get
+   Carlito, which is free and has exactly the same letter widths, so lines break the same. */
+
+@font-face {
+  font-family: "Calibri";
+  font-weight: 400;
+  font-style: normal;
+  src: local("Calibri"), url("@fontsource/carlito/files/carlito-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Calibri";
+  font-weight: 400;
+  font-style: italic;
+  src: local("Calibri Italic"), url("@fontsource/carlito/files/carlito-latin-400-italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Calibri";
+  font-weight: 700;
+  font-style: normal;
+  src: local("Calibri Bold"), url("@fontsource/carlito/files/carlito-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Calibri";
+  font-weight: 700;
+  font-style: italic;
+  src: local("Calibri Bold Italic"), url("@fontsource/carlito/files/carlito-latin-700-italic.woff2") format("woff2");
+}

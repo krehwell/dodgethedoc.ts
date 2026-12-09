@@ -1,0 +1,94 @@
+// Saving a document and opening it again must give the same document back.
+// Run with: bun test
+import { expect, test } from "bun:test";
+import type { JSONContent } from "@tiptap/core";
+import { DOMParser as LinkedomParser } from "linkedom";
+import type { PageSetup } from "../editor/pageSetup";
+import { exportDocx } from "./exportDocx";
+import { importDocx } from "./importDocx";
+
+// importDocx reads XML with the browser's DOMParser.
+globalThis.DOMParser = LinkedomParser as unknown as typeof DOMParser;
+
+const text = (value: string, ...marks: NonNullable<JSONContent["marks"]>): JSONContent =>
+  marks.length ? { type: "text", text: value, marks } : { type: "text", text: value };
+const paragraph = (attrs: object, ...content: JSONContent[]): JSONContent => ({ type: "paragraph", attrs, content });
+const item = (...content: JSONContent[]): JSONContent => ({ type: "listItem", content });
+const cell = (type: string, value: string, attrs = {}): JSONContent => ({
+  type,
+  attrs: { colspan: 1, rowspan: 1, ...attrs },
+  content: [paragraph({}, text(value))],
+});
+
+const DOCUMENT: JSONContent = {
+  type: "doc",
+  content: [
+    { type: "heading", attrs: { level: 1, textAlign: "center" }, content: [text("Title")] },
+    paragraph(
+      { textAlign: "justify", lineHeight: "1.83" },
+      text("plain "),
+      text("bold", { type: "bold" }),
+      text("italic", { type: "italic" }),
+      text("under", { type: "underline" }),
+      text("strike", { type: "strike" }),
+      text("code", { type: "code" }),
+      text("sup", { type: "superscript" }),
+      text("sub", { type: "subscript" }),
+      text("link", { type: "link", attrs: { href: "https://example.com" } }),
+      text("styled", { type: "textStyle", attrs: { color: "#b91c1c", fontSize: "18pt", fontFamily: "Georgia", backgroundColor: "#bbf7d0" } }),
+      { type: "note", attrs: { kind: "footnote", text: "A footnote" } },
+      { type: "note", attrs: { kind: "endnote", text: "An endnote" } },
+      { type: "hardBreak" },
+      text("after\tthe tab"),
+    ),
+    { type: "blockquote", content: [paragraph({}, text("quoted")), paragraph({}, text("twice"))] },
+    { type: "codeBlock", content: [text("const a = 1;\nconst b = 2;")] },
+    { type: "horizontalRule" },
+    {
+      type: "orderedList",
+      attrs: {},
+      content: [
+        item(paragraph({}, text("one")), { type: "orderedList", attrs: { type: "I" }, content: [item(paragraph({}, text("nested"))) ] }),
+        item(paragraph({}, text("two"))),
+      ],
+    },
+    { type: "bulletList", content: [item(paragraph({}, text("bullet")), { type: "bulletList", content: [item(paragraph({}, text("sub")))] })] },
+    { type: "pageBreak" },
+    {
+      type: "table",
+      attrs: { columnSize: "20,50,30" },
+      content: [
+        { type: "tableRow", content: [cell("tableHeader", "A"), cell("tableHeader", "B"), cell("tableHeader", "C")] },
+        { type: "tableRow", content: [cell("tableCell", "wide", { colspan: 2 }), cell("tableCell", "tall", { rowspan: 2 })] },
+        { type: "tableRow", content: [cell("tableCell", "x", { background: "#fef08a" }), cell("tableCell", "y")] },
+      ],
+    },
+    paragraph({}, text("the end")),
+  ],
+};
+
+const PAGE_SETUP: PageSetup = {
+  size: "Letter",
+  landscape: true,
+  marginTop: 96,
+  marginBottom: 72,
+  marginLeft: 120,
+  marginRight: 96,
+  header: {
+    left: [{ type: "text", text: "Report", marks: [{ type: "bold" }, { type: "textStyle", attrs: { color: "#1d4ed8", fontSize: "14pt" } }] }],
+    center: [],
+    right: [{ type: "text", text: "Draft" }],
+  },
+  footer: {
+    left: [{ type: "text", text: "Confidential" }],
+    center: [{ type: "text", text: "{page} of {total}" }],
+    right: [{ type: "text", text: "plain " }, { type: "text", text: "italic", marks: [{ type: "italic" }] }],
+  },
+};
+
+test("a saved document opens as the same document", async () => {
+  const blob = await exportDocx(DOCUMENT, PAGE_SETUP);
+  const opened = await importDocx(await blob.arrayBuffer());
+  expect(opened.pageSetup).toEqual(PAGE_SETUP);
+  expect(opened.content).toEqual(DOCUMENT);
+});
