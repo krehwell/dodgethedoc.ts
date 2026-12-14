@@ -623,9 +623,8 @@
    the next page as a whole. Word lets the following paragraphs flow beside the image too. */
 .tiptap :is(p, h1, h2, h3, h4, h5, h6):has(> .image-box:is([data-wrap="square"], [data-wrap="tight"])) {
   display: flow-root;
-  /* Of a set width, or the box is squeezed into the gap beside the float that ends a page. */
-  width: -webkit-fill-available;
-  width: stretch;
+  /* Too wide for the gap beside the float that ends a page, so it is not squeezed into it. */
+  min-width: 60%;
 }
 
 /* The gap is Word's default distance from text. */

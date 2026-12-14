@@ -89,19 +89,13 @@ export const ParagraphFormat = Extension.create({
               return { "data-indent-right": attrs.indentRight, ...(reachesMargin ? {} : { style: `margin-right: ${attrs.indentRight}px` }) };
             },
           },
-          // Negative is a hanging indent. Such a paragraph is a closed box of a set width: its
-          // first line reaches out to the left, and would else slip into the gap beside the float
-          // that ends a page.
+          // Negative is a hanging indent. Such a paragraph is a closed box too wide for the gap
+          // beside the float that ends a page: its first line reaches out to the left, and would
+          // else slip into that gap.
           // shortcut: so it moves to the next page as a whole instead of line by line.
           indentFirst: {
             ...px("text-indent"),
-            renderHTML: (attrs) => {
-              if (!attrs.indentFirst) return {};
-              const reachesMargin = (attrs.tabs as { align: string }[] | null)?.some((stop) => stop.align === "right");
-              const sides = (attrs.indentLeft ?? 0) + (reachesMargin ? 0 : (attrs.indentRight ?? 0));
-              const closed = attrs.indentFirst < 0 ? `; display: flow-root; box-sizing: border-box; width: calc(100% - ${sides}px)` : "";
-              return { style: `text-indent: ${attrs.indentFirst}px${closed}` };
-            },
+            renderHTML: (attrs) => (attrs.indentFirst ? { style: `text-indent: ${attrs.indentFirst}px${attrs.indentFirst < 0 ? "; display: flow-root; min-width: 60%" : ""}` } : {}),
           },
           // Padding, not margin: the space above a heading is padding in document.css too.
           // With a background or a line above, the space must stay outside of them: a margin.
