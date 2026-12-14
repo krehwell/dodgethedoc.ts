@@ -678,3 +678,9 @@
   left: auto;
   right: 0;
 }
+
+/* The page layer sets the sheet's width and margins a moment after the editor is on screen.
+   Until then a restored draft would show as one screen-wide strip, so it is not shown. */
+.pages .tiptap:not(.rm-with-pagination) {
+  visibility: hidden;
+}
