@@ -94,7 +94,7 @@ const DOCUMENT: JSONContent = {
     // Black lines like Word's, a cell with its text in the middle and one without a line at the bottom.
     {
       type: "table",
-      attrs: { columnSize: "", lineColor: "#000000" },
+      attrs: { columnSize: "", lineColor: "#000000", width: 60, align: "center" },
       content: [{ type: "tableRow", content: [cell("tableCell", "middle", { valign: "middle" }), cell("tableCell", "open", { noLines: "b" })] }],
     },
     { type: "textBox", attrs: { width: 200, fill: "#fef08a", border: null }, content: [paragraph({}, text("in a box", { type: "bold" })), paragraph({}, text("second line"))] },

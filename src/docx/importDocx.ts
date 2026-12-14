@@ -6,7 +6,7 @@ import { chartSvg, shapeSvg } from "./drawings";
 import { BASE_LINE, HEADER_FILL, HEADING_LOOK, TABLE_LINE, STYLE_CODE, STYLE_HEADING_NUMBER, STYLE_INLINE_CODE, STYLE_QUOTE, STYLE_RULE } from "./exportDocx";
 import { BORDER_SIDES, type ParagraphBorder, type ParagraphBorders } from "../editor/ParagraphFormat";
 import type { TabStop } from "../editor/TabStops";
-import { DEFAULT_FONT, EMU_PER_PX, WORD_SINGLE_LINE, halfPointsToCss, twipsToPx, wordLineToCss } from "./units";
+import { DEFAULT_FONT, EMU_PER_PX, TWIPS_PER_PX, WORD_SINGLE_LINE, halfPointsToCss, twipsToPx, wordLineToCss } from "./units";
 import { TEXT_BOX_BORDER, TEXT_BOX_WIDTH } from "../editor/TextBox";
 import { ancestor, attr, child, children, descendants, hasAncestor, outerXml, parseXml, tag, toggle, val } from "./xml";
 
@@ -56,6 +56,10 @@ interface Package {
   // table that names none.
   tableStyles: Map<string, Element[]>;
   defaultTableStyle: string;
+  // Table style -> what it gives the text in its cells, and its looks for special places.
+  tableLooks: Map<string, TableLook>;
+  // What the table style gives the cell being read (nothing outside of tables).
+  cell: { paragraph: Element[]; run: Element[] };
   // The style of a paragraph that names none, and the document-wide defaults (0 or 1 element).
   defaultStyle: string;
   defaults: { paragraph: Element[]; run: Element[] };
@@ -92,6 +96,16 @@ interface Package {
 }
 
 const MAX_TABLE_DEPTH = 6;
+// Twips. A grid column thinner than this is not one a reader of the page can see.
+const SLIVER = 30;
+
+interface TableLook {
+  // The <w:pPr> and <w:rPr> of the style and of the styles it is based on, base style first.
+  paragraph: Element[];
+  run: Element[];
+  // "firstRow", "band1Horz"... -> the <w:tblStylePr> elements for that place, base style first.
+  places: Map<string, Element[]>;
+}
 
 // A block plus what the list and quote grouping needs to know about it.
 interface Parsed {
@@ -153,6 +167,7 @@ export async function importDocx(data: ArrayBuffer): Promise<ImportedDocument> {
     openBookmarks: new Map(),
     pendingBookmarks: [],
     paragraph: { run: [] },
+    cell: { paragraph: [], run: [] },
     objects: [],
     report: new Map(),
     tableDepth: 0,
@@ -216,14 +231,14 @@ function parseParagraph(element: Element, pkg: Package): Parsed[] {
       : undefined;
 
   // Quote, code and rule are the editor's own blocks: their look is not read from the style.
-  const styled = style.kind ? [] : [...pkg.defaults.paragraph, ...style.paragraph];
+  const styled = style.kind ? [] : [...pkg.defaults.paragraph, ...pkg.cell.paragraph, ...style.paragraph];
   const attrs = paragraphFormat([...styled, ...(properties ? [properties] : [])], style.heading, !!list);
   if (style.kind && !child(properties, "spacing")) {
     delete attrs.lineHeight;
     delete attrs.spaceBefore;
     delete attrs.spaceAfter;
   }
-  pkg.paragraph = { run: style.kind ? [] : [...pkg.defaults.run, ...style.run], heading: style.heading };
+  pkg.paragraph = { run: style.kind ? [] : [...pkg.defaults.run, ...pkg.cell.run, ...style.run], heading: style.heading };
   if (style.heading) {
     // A number this editor wrote as text, or one Word counts.
     const written = children(element, "r").find((run) => val(child(child(run, "rPr"), "rStyle")) === STYLE_HEADING_NUMBER);
@@ -441,19 +456,35 @@ function hasAncestorBetween(element: Element, stop: Element, name: string): bool
 
 function parseTable(element: Element, pkg: Package): JSONContent | undefined {
   // Column widths as percentages of the table, the way the editor's table stores them.
-  const grid = children(child(element, "tblGrid") ?? element, "gridCol").map((column) => Number(attr(column, "w")) || 0);
+  const fileGrid = children(child(element, "tblGrid") ?? element, "gridCol").map((column) => Number(attr(column, "w")) || 0);
+  // Where a cell of some row starts or ends, in columns of the file's grid.
+  const edges = new Set([0, fileGrid.length]);
   // Word lays a table out by the widths its cells ask for. The grid is often left over from
   // an earlier shape of the table, so a cell that fills one column says how wide that column is.
   for (const row of tableRows(element)) {
-    let column = Number(val(child(child(row, "trPr"), "gridBefore"))) || 0;
-    for (const cell of children(row, "tc")) {
+    const rowProperties = child(row, "trPr");
+    let column = Number(val(child(rowProperties, "gridBefore"))) || 0;
+    const cells = children(row, "tc");
+    cells.forEach((cell, index) => {
       const properties = child(cell, "tcPr");
       const span = Number(val(child(properties, "gridSpan"))) || 1;
       const width = child(properties, "tcW");
-      if (span === 1 && attr(width, "type") === "dxa" && Number(attr(width, "w")) > 0 && column < grid.length) grid[column] = Number(attr(width, "w"));
+      if (span === 1 && attr(width, "type") === "dxa" && Number(attr(width, "w")) > 0 && column < fileGrid.length) fileGrid[column] = Number(attr(width, "w"));
+      edges.add(column);
       column += span;
-    }
+      // The last cell of a row reaches the end of the table unless the row says it ends early.
+      if (index < cells.length - 1 || val(child(rowProperties, "gridAfter"))) edges.add(Math.min(column, fileGrid.length));
+    });
   }
+  // The editor's table needs a column for every cell of its widest row, so grid columns that
+  // no cell ever stands in alone (Word leaves slivers behind) are joined with their neighbor.
+  // The same goes for a column too thin to see (under 2 px).
+  const offset = (fileColumn: number) => fileGrid.slice(0, fileColumn).reduce((sum, width) => sum + width, 0);
+  const bounds = [...edges]
+    .sort((a, b) => a - b)
+    .filter((edge, index, all) => index === 0 || (offset(edge) - offset(all[index - 1]!) >= SLIVER && offset(fileGrid.length) - offset(edge) >= SLIVER) || edge === fileGrid.length);
+  const at = (fileColumn: number) => bounds.findLastIndex((edge) => edge <= fileColumn);
+  const grid = bounds.slice(1).map((end, index) => fileGrid.slice(bounds[index], end).reduce((sum, width) => sum + width, 0));
   const gridTotal = grid.reduce((sum, width) => sum + width, 0);
   // Equal columns are the editor's default and need no sizes.
   const uneven = grid.every(Boolean) && Math.max(...grid) - Math.min(...grid) > gridTotal * 0.005;
@@ -464,7 +495,10 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
   // A table has lines when its own settings or its style draw some, or when a cell does.
   const drawn = (borders: Element | undefined) => !!borders && children(borders).some((side) => !["none", "nil"].includes(val(side) ?? "none"));
   const tableProperties = child(element, "tblPr");
-  const styled = pkg.tableStyles.get(val(child(tableProperties, "tblStyle")) ?? pkg.defaultTableStyle) ?? [];
+  const styleId = val(child(tableProperties, "tblStyle")) ?? pkg.defaultTableStyle;
+  const styled = pkg.tableStyles.get(styleId) ?? [];
+  const look = pkg.tableLooks.get(styleId);
+  const places = tablePlaces(child(tableProperties, "tblLook"), tableRows(element).length, grid.length);
   const tableBorders = resolve([...styled, ...(tableProperties ? [tableProperties] : [])], (item) => child(item, "tblBorders"));
   let borderless = !drawn(tableBorders);
   const isLine = (border: Element | undefined) => !!border && !["none", "nil"].includes(val(border) ?? "none");
@@ -495,13 +529,19 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
     const cells: JSONContent[] = [];
     // Word lets a row start late or end early (gridBefore / gridAfter). The editor's table
     // needs every row to fill the grid, so those gaps become empty cells.
-    const skipBefore = Number(val(child(rowProperties, "gridBefore"))) || 0;
-    const skipAfter = Number(val(child(rowProperties, "gridAfter"))) || 0;
+    const fileBefore = Number(val(child(rowProperties, "gridBefore"))) || 0;
+    const skipBefore = at(fileBefore);
+    const skipAfter = grid.length - at(fileGrid.length - (Number(val(child(rowProperties, "gridAfter"))) || 0));
     if (skipBefore) cells.push(emptyCell(skipBefore));
     let column = skipBefore;
-    for (const cell of children(row, "tc")) {
+    let fileColumn = fileBefore;
+    const rowCells = children(row, "tc");
+    for (const cell of rowCells) {
       const properties = child(cell, "tcPr");
-      const colspan = Number(val(child(properties, "gridSpan"))) || 1;
+      fileColumn += Number(val(child(properties, "gridSpan"))) || 1;
+      // The last cell takes what is left of a row that ends early without saying so.
+      const end = cell === rowCells.at(-1) && !skipAfter ? grid.length : at(Math.min(fileColumn, fileGrid.length));
+      const colspan = Math.max(1, end - column);
       const merge = child(properties, "vMerge");
       if (drawn(child(properties, "tcBorders"))) borderless = false;
       const continues = merge && (val(merge) ?? "continue") === "continue";
@@ -509,10 +549,24 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
       if (continues && origin) {
         origin.attrs!.rowspan += 1;
       } else {
+        // What the table style says for this place: the header row, a banded row, the first column...
+        const placed = look ? places(rowIndex, column, colspan).flatMap((place) => look.places.get(place) ?? []) : [];
+        const outer = pkg.cell;
+        pkg.cell = {
+          paragraph: [...(look?.paragraph ?? []), ...placed.map((place) => child(place, "pPr")).filter(present)],
+          run: [...(look?.run ?? []), ...placed.map((place) => child(place, "rPr")).filter(present)],
+        };
         const content = group(blockElements(cell).flatMap((block) => parseBlock(block, pkg)), pkg);
-        const fill = attr(child(properties, "shd"), "fill")?.toLowerCase();
+        pkg.cell = outer;
+        const shade = (cellProperties: Element | undefined) => {
+          const value = attr(child(cellProperties, "shd"), "fill")?.toLowerCase();
+          return value && value !== "auto" ? value : undefined;
+        };
+        // White is the paper: not a color worth keeping.
+        const styleFill = resolve(placed.map((place) => child(place, "tcPr")).filter(present), shade);
+        const fill = shade(properties) ?? (styleFill === "ffffff" ? undefined : styleFill);
         // The grey of a header cell is the editor's own look, not a chosen color.
-        const hasColor = fill && fill !== "auto" && !(isHeader && fill === HEADER_FILL.toLowerCase());
+        const hasColor = fill && !(isHeader && fill === HEADER_FILL.toLowerCase());
         const noLines = missingLines(child(properties, "tcBorders"), rowIndex, column, colspan);
         const valign = { center: "middle", bottom: "bottom" }[val(child(properties, "vAlign")) ?? ""];
         const node: JSONContent = {
@@ -533,7 +587,45 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
   // A table without any line needs no word about each cell.
   if (borderless) for (const row of filled) for (const cell of row.content) delete cell.attrs!.noLines;
   const ownLook = !lineColor || lineColor === `#${TABLE_LINE.toLowerCase()}`;
-  return filled.length ? { type: "table", attrs: { columnSize, ...(borderless ? { borderless } : ownLook ? {} : { lineColor }) }, content: filled } : undefined;
+  const attrs = { columnSize, ...(borderless ? { borderless } : ownLook ? {} : { lineColor }), ...tableWidth(tableProperties, gridTotal, pkg) };
+  return filled.length ? { type: "table", attrs, content: filled } : undefined;
+}
+
+// A table narrower than the text column, and the side it stands on.
+function tableWidth(properties: Element | undefined, gridTotal: number, pkg: Package): { width?: number; align?: string } {
+  const preferred = child(properties, "tblW");
+  const amount = parseFloat(attr(preferred, "w") ?? "") || 0;
+  const column = pkg.column.width * TWIPS_PER_PX;
+  const type = attr(preferred, "type");
+  // Percent comes as "70%" or in fiftieths of a percent, a length in twips. "auto": as wide as its columns.
+  const percent = type === "pct" ? (attr(preferred, "w")?.endsWith("%") ? amount : amount / 50) : column ? ((type === "dxa" && amount ? amount : gridTotal) / column) * 100 : 0;
+  const width = percent > 5 && percent < 97 ? Math.round(percent) : undefined;
+  const align = { center: "center", right: "right", end: "right" }[val(child(properties, "jc")) ?? ""];
+  return { ...(width ? { width } : {}), ...(width && align ? { align } : {}) };
+}
+
+// Which looks of a table style apply to a cell, the weakest first: bands, then first and last
+// column, then first and last row. <w:tblLook> switches them on, as attributes or as bits.
+function tablePlaces(tableLook: Element | undefined, rowCount: number, columnCount: number) {
+  const bits = parseInt(val(tableLook) ?? "", 16) || 0;
+  const on = (name: string, bit: number) => (attr(tableLook, name) !== undefined ? ["1", "true"].includes(attr(tableLook, name)!) : (bits & bit) !== 0);
+  const firstRow = on("firstRow", 0x20);
+  const lastRow = on("lastRow", 0x40);
+  const firstColumn = on("firstColumn", 0x80);
+  const lastColumn = on("lastColumn", 0x100);
+  const rowBands = !on("noHBand", 0x200);
+  const columnBands = !on("noVBand", 0x400);
+  return (row: number, column: number, span: number): string[] => {
+    const result: string[] = [];
+    // Bands are counted from the first row and column that is not a header.
+    if (columnBands) result.push((column - (firstColumn ? 1 : 0)) % 2 === 0 ? "band1Vert" : "band2Vert");
+    if (rowBands) result.push((row - (firstRow ? 1 : 0)) % 2 === 0 ? "band1Horz" : "band2Horz");
+    if (firstColumn && column === 0) result.push("firstCol");
+    if (lastColumn && column + span >= columnCount) result.push("lastCol");
+    if (firstRow && row === 0) result.push("firstRow");
+    if (lastRow && row === rowCount - 1) result.push("lastRow");
+    return result;
+  };
 }
 
 // Rows of a table, also when Word wrapped them in a content control or custom XML.
@@ -1020,14 +1112,15 @@ async function readImages(zip: JSZip, relationships: Map<string, string>): Promi
 
 const present = <T>(item: T | undefined): item is T => item !== undefined;
 
-type Styles = Pick<Package, "paragraphStyles" | "runStyles" | "tableStyles" | "defaultStyle" | "defaultTableStyle" | "defaults">;
+type Styles = Pick<Package, "paragraphStyles" | "runStyles" | "tableStyles" | "tableLooks" | "defaultStyle" | "defaultTableStyle" | "defaults">;
 
 async function readStyles(zip: JSZip): Promise<Styles> {
   const paragraphStyles = new Map<string, ParagraphStyle>();
   const runStyles = new Map<string, Element[]>();
   const tableStyles = new Map<string, Element[]>();
+  const tableLooks = new Map<string, TableLook>();
   const xml = await zip.file("word/styles.xml")?.async("text");
-  if (!xml) return { paragraphStyles, runStyles, tableStyles, defaultStyle: "", defaultTableStyle: "", defaults: { paragraph: [], run: [] } };
+  if (!xml) return { paragraphStyles, runStyles, tableStyles, tableLooks, defaultStyle: "", defaultTableStyle: "", defaults: { paragraph: [], run: [] } };
   const root = parseXml(xml);
   const documentDefaults = descendants(root, "docDefaults")[0];
   const defaults = {
@@ -1063,7 +1156,15 @@ async function readStyles(zip: JSZip): Promise<Styles> {
       runStyles.set(id, styles.map((item) => child(item, "rPr")).filter(present));
       continue;
     }
-    if (attr(style, "type") === "table") tableStyles.set(id, styles.map((item) => child(item, "tblPr")).filter(present));
+    if (attr(style, "type") === "table") {
+      tableStyles.set(id, styles.map((item) => child(item, "tblPr")).filter(present));
+      const places = new Map<string, Element[]>();
+      for (const place of styles.flatMap((item) => children(item, "tblStylePr"))) {
+        const type = attr(place, "type") ?? "";
+        places.set(type, [...(places.get(type) ?? []), place]);
+      }
+      tableLooks.set(id, { paragraph: styles.map((item) => child(item, "pPr")).filter(present), run: styles.map((item) => child(item, "rPr")).filter(present), places });
+    }
     if (attr(style, "type") !== "paragraph") continue;
 
     const resolved: ParagraphStyle = {
@@ -1090,7 +1191,7 @@ async function readStyles(zip: JSZip): Promise<Styles> {
     }
     paragraphStyles.set(id, resolved);
   }
-  return { paragraphStyles, runStyles, tableStyles, defaultStyle, defaultTableStyle, defaults };
+  return { paragraphStyles, runStyles, tableStyles, tableLooks, defaultStyle, defaultTableStyle, defaults };
 }
 
 const LIST_TYPES: Record<string, string | null> = {

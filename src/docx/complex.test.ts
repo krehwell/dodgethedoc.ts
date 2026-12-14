@@ -52,8 +52,8 @@ test("a complex Word file is read with its styles, changes, comments, equation a
   expect(chart.preview).toStartWith("<svg");
   expect(chart.preview).toContain(">Sales<");
 
-  // A table that draws no lines, and a text box read once (Word stores a second copy of it).
-  expect(find(content, "table")[0]!.attrs).toEqual({ columnSize: "", borderless: true });
+  // A table that draws no lines and is as wide as its two columns (8000 of 9026 twips), and a text box read once (Word stores a second copy of it).
+  expect(find(content, "table")[0]!.attrs).toEqual({ columnSize: "", borderless: true, width: 89 });
   const boxes = find(content, "textBox");
   expect(boxes).toHaveLength(1);
   expect(boxes[0]!.attrs).toEqual({ width: 200, fill: "#ddebf7", border: null });

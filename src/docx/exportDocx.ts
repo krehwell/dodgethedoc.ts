@@ -375,7 +375,7 @@ function table(node: JSONContent, context: Context): Table {
   // Column widths are kept on the table as percentages ("25,50,25").
   const columns = String(node.attrs?.columnSize ?? "")
     .split(",")
-    .map((percent) => pxToTwips((Number(percent) / 100) * context.contentWidth))
+    .map((percent) => pxToTwips((Number(percent) / 100) * context.contentWidth * ((Number(node.attrs?.width) || 100) / 100)))
     .filter((width) => width > 0);
   const rows = tableRows.map((row) => {
     const cells = row.content ?? [];
@@ -412,7 +412,8 @@ function table(node: JSONContent, context: Context): Table {
   return new Table({
     rows,
     borders: node.attrs?.borderless ? TableBorders.NONE : { top: line, bottom: line, left: line, right: line, insideHorizontal: line, insideVertical: line },
-    width: { size: 100, type: WidthType.PERCENTAGE },
+    width: { size: Number(node.attrs?.width) || 100, type: WidthType.PERCENTAGE },
+    ...(node.attrs?.align === "center" ? { alignment: AlignmentType.CENTER } : node.attrs?.align === "right" ? { alignment: AlignmentType.RIGHT } : {}),
     ...(columns.length ? { columnWidths: columns } : {}),
   });
 }

@@ -20,6 +20,18 @@ export const TableBorders = Extension.create({
             parseHTML: (element) => element.dataset.borderless === "true",
             renderHTML: (attrs) => (attrs.borderless ? { "data-borderless": "true" } : {}),
           },
+          // A table narrower than the text column: its width in percent, and "center" or
+          // "right" when it does not stand at the left.
+          width: {
+            default: null,
+            parseHTML: (element) => Number(element.dataset.width) || null,
+            renderHTML: (attrs) => (attrs.width ? { "data-width": attrs.width } : {}),
+          },
+          align: {
+            default: null,
+            parseHTML: (element) => element.dataset.align ?? null,
+            renderHTML: (attrs) => (attrs.align ? { "data-align": attrs.align } : {}),
+          },
           lineColor: {
             default: null,
             parseHTML: (element) => element.dataset.lineColor ?? null,
@@ -38,13 +50,18 @@ export const TableBorders = Extension.create({
           decorations(state) {
             const tables: Decoration[] = [];
             state.doc.descendants((node, pos) => {
-              if (node.type.name === "table" && (node.attrs.borderless || node.attrs.lineColor)) {
+              if (node.type.name === "table" && (node.attrs.borderless || node.attrs.lineColor || node.attrs.width)) {
                 // Black lines follow the text color, so they stay visible on a dark page.
                 const color = node.attrs.lineColor === "#000000" ? "var(--page-text)" : node.attrs.lineColor;
+                const style = [
+                  color ? `--table-border: ${color}` : "",
+                  node.attrs.width ? `width: ${node.attrs.width}%` : "",
+                  node.attrs.align === "center" ? "margin-left: auto; margin-right: auto" : node.attrs.align === "right" ? "margin-left: auto" : "",
+                ].filter(Boolean);
                 tables.push(
                   Decoration.node(pos, pos + node.nodeSize, {
                     ...(node.attrs.borderless ? { class: "table--borderless" } : {}),
-                    ...(color ? { style: `--table-border: ${color}` } : {}),
+                    ...(style.length ? { style: style.join("; ") } : {}),
                   }),
                 );
               }
