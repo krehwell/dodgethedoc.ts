@@ -40,6 +40,8 @@ const NODE_LABELS: Record<string, string> = {
   tableCell: "Cell",
   tableHeader: "Header cell",
   image: "Image",
+  math: "Equation",
+  wordObject: "Word object",
 };
 
 // What can be done with the thing at the cursor. The sections follow the selection:

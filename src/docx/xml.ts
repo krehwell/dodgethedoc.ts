@@ -49,3 +49,7 @@ export function toggle(parent: Element | undefined | null, name: string): boolea
   const value = val(element);
   return !(value === "0" || value === "false" || value === "off" || value === "none");
 }
+
+// The element as XML text, to keep a piece of a file exactly as it was.
+export const outerXml = (element: Element) =>
+  typeof XMLSerializer === "undefined" ? element.toString() : new XMLSerializer().serializeToString(element);

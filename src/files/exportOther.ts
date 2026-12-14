@@ -25,7 +25,7 @@ export function toHtmlPage(editor: Editor, title: string) {
 </style>
 </head>
 <body>
-${editor.getHTML()}
+${editor.getHTML().replace(/ data-word-object="[^"]*"/g, "") /* the files of kept Word objects are of no use on a web page */}
 </body>
 </html>
 `;
@@ -54,6 +54,7 @@ function inline(nodes: JSONContent[] | undefined, notes: string[]): string {
         return `[^${label}]`;
       }
       const marks = new Map((node.marks ?? []).map((mark) => [mark.type, mark.attrs]));
+      if (marks.has("deletion")) return ""; // removed text that is only still shown for review
       let text = node.text ?? "";
       if (marks.has("code")) return `\`${text}\``;
       text = escape(text);

@@ -22,8 +22,10 @@ browsers download the file instead.
 
 Any static host works. Netlify: `bunx netlify-cli deploy --prod` (settings in `netlify.toml`).
 
-`samples/` has three documents made through the toolbar (lecture notes, essay, cheat sheet).
-Open them after a change to the editor to see that nothing moved.
+`samples/` has three documents made through the toolbar (lecture notes, essay, cheat sheet)
+and `complex-word-file.docx`, built by `src/docx/complexWordFile.ts` (styles and a theme, tracked
+changes, a comment, an equation, a chart). Open them after a change to the editor to see that
+nothing moved.
 
 ## Layout
 
@@ -38,6 +40,9 @@ src/
     pagination.ts      page setup -> tiptap-pagination-plus options
     PageBreak.ts       manual page break node
     LineHeight.ts      line spacing as a paragraph attribute
+    ParagraphFormat.ts indents, space before/after, background of a paragraph; Caps.ts: all/small caps
+    Review.ts          tracked changes (insertion, deletion) and comments as marks, accept/reject
+    WordObject.ts      what the editor cannot edit: equations, charts, SmartArt, shapes (kept as XML)
     Note.ts            footnote / endnote inline node
     insertTable.ts     insert a table with the cursor in its first cell
     tableCommands.ts   move, duplicate, sort, clear, color, align a row or column
@@ -50,7 +55,10 @@ src/
     exportDocx.ts      editor JSON -> .docx (docx library)
     importDocx.ts      .docx -> editor JSON (own reader on JSZip + DOMParser)
     xml.ts, units.ts   helpers for the two files above
-    roundtrip.test.ts  the check
+    omml.ts            Word equation -> MathML, to show it
+    drawings.ts        chart and shape -> SVG, to show them
+    roundtrip.test.ts  the check: save -> reopen gives the same document
+    complex.test.ts    the check for files Word made (complexWordFile.ts builds one)
   files/
     fileStore.ts       open/save on disk (File System Access API, with fallback)
     draft.ts           unsaved document kept in localStorage
@@ -59,15 +67,17 @@ src/
   table/TableHandles.tsx  grips above the column and left of the row, with their menus
   ribbon/              the top of the app, laid out like Tiptap's document editor
     Ribbon.tsx         undo/redo, tabs, and the tools of the chosen tab
-    HomeTab, InsertTab, LayoutTab, ViewTab, FileTab, TableTab (only while in a table)
+    HomeTab, InsertTab, LayoutTab, ReviewTab, ViewTab, FileTab, TableTab (only while in a table)
     toolState.ts       what the ribbon and the panel know about the selection
     controls.tsx       button, menu, select, group; options.ts: the choices they offer
     forms.tsx          link form, image picker
   panel/               properties panel on the right
-    Panel.tsx          tabs: Selection, Document (+ Word preview from the View tab)
+    Panel.tsx          tabs: Selection, Document, Review (+ Word preview from the View tab)
+    ReviewPanel.tsx    tracked changes and the list of comments
     SelectionPanel.tsx sections follow the cursor: Image, Text, Table, word count
     DocumentPanel.tsx  page size, orientation, margins; EdgeEditor.tsx: header and footer
   StatusPill.tsx       "Page 1 of 5 · 792 words · 100%" and the zoom slider
+  OpenReport.tsx       after opening a file: what is in it and what happens to each thing
   styles/              app.css (shell), document.css (inside the pages), fonts.css
 ```
 
@@ -75,6 +85,12 @@ src/
 
 - A new node or mark needs four things: the extension in `editor/extensions.ts`, a case in
   `exportDocx.ts`, a case in `importDocx.ts`, and a line in the `roundtrip.test.ts` document.
+- What the editor cannot edit is not dropped: it becomes a `wordObject` (or `math`) node that holds
+  the original XML and the files it points to, and `exportDocx.ts` writes both back untouched.
+  New kinds of such content go through `parseObject` in `importDocx.ts`.
+- Formatting that comes from a Word style is only kept when it differs from the editor's own look
+  (`BASE_LINE`, `HEADING_LOOK` in `exportDocx.ts`, which must match `document.css`).
+- What a reader of the file should know about goes into the report (`found(...)` in `importDocx.ts`).
 - Lengths are CSS px at 96 dpi in the app, converted in `docx/units.ts`. Font sizes are pt.
 - Tables must stay on `tiptap-table-plus` (TableKitPlus). The plain Tiptap table breaks the
   pagination (a long table makes dozens of empty pages).
@@ -91,13 +107,24 @@ src/
   every page, edited in the panel (not on the page). No images.
 - Not built yet from Tiptap's document editor, which is the UX reference
   (https://labs.tiptap.dev/document-editor): dragging a table grip to move a row or column, cell margins
-  and row height; text wrap around images; the Design tab; columns and section breaks; checklist; paragraph
-  indent outside lists; multiple-pages and pageless view.
-- Import keeps direct formatting and character styles. Font/size/color that come only from
-  a paragraph style or the document theme are not applied (headings use the editor's look).
-- Tables with vertically merged cells use equal column widths.
-- Not read from Word files: comments, tracked changes (deletions are dropped, insertions kept as
-  text), text boxes, shapes, charts, equations, multi-column sections, list restart numbers.
+  and row height; text wrap around images; the Design tab; columns and section breaks; checklist;
+  multiple-pages and pageless view.
+- Font, size, color, spacing and indents from Word styles and the theme fonts are applied as
+  direct formatting on the text. Theme colors without a written value, tints, paragraph borders
+  (except a divider line), tab stops and a non-bold heading style are not.
+- Tracked changes are shown and can be accepted or rejected, but typing is not tracked. Changes
+  to formatting, tables and paragraph marks are not read.
+- Comments are plain text. Replies show as their own comments, "resolved" is not kept.
+- Equations, charts, SmartArt, shapes without text and embedded objects are shown (charts: bar,
+  line, area, pie, scatter drawn from the file's numbers; other kinds as a labelled box) and saved
+  back as they were. They cannot be edited or made here.
+- Text boxes: their text is put in the line of the document, the box is not kept.
+- Lists: numbers continue and start where Word says. Custom number texts ("1.1", "(a)", "Chapter 1"),
+  custom bullets and numbered headings are not read.
+- One page setup for the whole document: with several sections the last one is used, columns are
+  shown as one column, a different first page or odd/even header is not read.
+- Tables with vertically merged cells use equal column widths. Table borders, cell margins and
+  vertical alignment from Word are not read.
 - Draft autosave uses localStorage (about 5 MB), so image-heavy drafts are not kept.
 
 ## Tiptap Pro packages

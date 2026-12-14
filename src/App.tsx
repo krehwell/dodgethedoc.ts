@@ -1,7 +1,7 @@
 import { EditorContent, useEditor } from "@tiptap/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { exportDocx } from "./docx/exportDocx";
-import { importDocx } from "./docx/importDocx";
+import { type ReportItem, importDocx } from "./docx/importDocx";
 import { createExtensions } from "./editor/extensions";
 import { DEFAULT_PAGE_SETUP, type PageSetup, pageDimensions } from "./editor/pageSetup";
 import { PAGE_GAP, applyPageSetup, syncPageTotal } from "./editor/pagination";
@@ -10,6 +10,7 @@ import { loadDraft, saveDraft } from "./files/draft";
 import { openDocx, saveFile } from "./files/fileStore";
 import { toHtmlPage, toMarkdown, toText } from "./files/exportOther";
 import { printDocument } from "./files/printDocument";
+import { OpenReport } from "./OpenReport";
 import { Panel, type PanelTab } from "./panel/Panel";
 import { Ribbon } from "./ribbon/Ribbon";
 import { StatusPill } from "./StatusPill";
@@ -31,6 +32,8 @@ export function App() {
   const canvas = useRef<HTMLElement>(null);
   const [message, setMessage] = useState("");
   const [pages, setPages] = useState(1);
+  // What the file opened last holds beyond plain text. Shown until dismissed.
+  const [report, setReport] = useState<{ name: string; items: ReportItem[] } | null>(null);
   // Where "Save" writes to. Only set when the browser gave us a writable file.
   const fileHandle = useRef<FileSystemFileHandle | undefined>(undefined);
 
@@ -131,6 +134,7 @@ export function App() {
     editor.commands.setContent(EMPTY_DOCUMENT);
     setPageSetup(DEFAULT_PAGE_SETUP);
     setFileName(UNTITLED);
+    setReport(null);
     fileHandle.current = undefined;
     setDirty(false);
   };
@@ -144,6 +148,7 @@ export function App() {
       editor.commands.setContent(imported.content);
       setPageSetup(imported.pageSetup);
       setFileName(file.name);
+      setReport(imported.report.length ? { name: file.name, items: imported.report } : null);
       fileHandle.current = file.handle;
       setDirty(false);
     });
@@ -250,6 +255,7 @@ export function App() {
             <TableHandles editor={editor} zoom={zoom} />
           </div>
         </main>
+          {report && <OpenReport key={report.name} {...report} onClose={() => setReport(null)} />}
           <StatusPill words={counts.words} page={page} pages={pages} view={view} />
         </div>
         {panelOpen && <Panel editor={editor} counts={counts} tab={panelTab} onTab={setPanelTab} pageSetup={pageSetup} onPageSetup={changePageSetup} />}

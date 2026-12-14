@@ -1,5 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
+import { changeScope } from "../editor/Review";
 import { tableAbilities } from "../editor/tableCommands";
 import { DEFAULT_FONT_SIZE } from "./options";
 
@@ -51,8 +52,11 @@ function readState(editor: Editor) {
     imageHeight: image ? Number(image.height) || 0 : null,
     bulletList: editor.isActive("bulletList"),
     orderedList: editor.isActive("orderedList"),
-    canIndent: editor.can().sinkListItem("listItem"),
-    canOutdent: editor.can().liftListItem("listItem"),
+    // In a list the item moves a level, elsewhere the paragraph moves a tab width.
+    canIndent: editor.isActive("listItem") ? editor.can().sinkListItem("listItem") : !editor.isActive("codeBlock"),
+    canOutdent: editor.isActive("listItem") ? editor.can().liftListItem("listItem") : !!block.indentLeft,
+    changesSelected: changeScope(editor.state).selected,
+    hasChanges: ["insertion", "deletion"].some((mark) => editor.state.doc.rangeHasMark(0, editor.state.doc.content.size, editor.schema.marks[mark]!)),
     listType: (editor.getAttributes("orderedList").type as string | null | undefined) ?? null,
     lineHeight: (block.lineHeight as string | null | undefined) ?? null,
     align: ((block.textAlign as string | null | undefined) ?? "left") as Align,
@@ -76,6 +80,12 @@ export function setTextStyle(editor: Editor, value: string) {
   else if (value === "codeBlock") chain.setCodeBlock().run();
   else chain.setHeading({ level: Number(value[1]) as 1 | 2 | 3 | 4 }).run();
 }
+
+export const indent = (editor: Editor, steps: 1 | -1) => {
+  const chain = editor.chain().focus();
+  if (!editor.isActive("listItem")) return chain.indentBlocks(steps).run();
+  return steps > 0 ? chain.sinkListItem("listItem").run() : chain.liftListItem("listItem").run();
+};
 
 // Left is the default: store nothing for it.
 export const setAlign = (editor: Editor, align: Align) =>

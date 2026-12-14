@@ -7,12 +7,13 @@ import { type FileActions, FileTab } from "./FileTab";
 import { HomeTab } from "./HomeTab";
 import { InsertTab } from "./InsertTab";
 import { LayoutTab } from "./LayoutTab";
+import { ReviewTab } from "./ReviewTab";
 import { TableTab } from "./TableTab";
 import { type ViewControls, ViewTab } from "./ViewTab";
 import { ToolbarButton } from "./controls";
 import { useToolState } from "./toolState";
 
-const TABS = ["File", "Home", "Insert", "Layout", "View"] as const;
+const TABS = ["File", "Home", "Insert", "Layout", "Review", "View"] as const;
 type Tab = (typeof TABS)[number] | "Table";
 
 interface Props {
@@ -78,6 +79,7 @@ export function Ribbon({ editor, file, view, pageSetup, onPageSetup, status, pan
           />
         )}
         {tab === "Layout" && <LayoutTab editor={editor} pageSetup={pageSetup} onPageSetup={onPageSetup} onCustom={() => onShowPanel("document")} />}
+        {tab === "Review" && <ReviewTab editor={editor} state={state} onShowReview={() => onShowPanel("review")} />}
         {tab === "View" && <ViewTab view={view} onWordPreview={() => onShowPanel("preview")} />}
         {tab === "Table" && <TableTab editor={editor} state={state} />}
       </div>

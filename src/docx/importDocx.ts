@@ -1,13 +1,25 @@
 import type { JSONContent } from "@tiptap/core";
 import JSZip from "jszip";
 import { DEFAULT_PAGE_SETUP, type Edge, type PageSetup, closestPageSize } from "../editor/pageSetup";
-import { HEADER_FILL, STYLE_CODE, STYLE_INLINE_CODE, STYLE_QUOTE, STYLE_RULE } from "./exportDocx";
-import { EMU_PER_PX, halfPointsToCss, twipsToPx, wordLineToCss } from "./units";
-import { attr, child, children, descendants, hasAncestor, parseXml, tag, toggle, val } from "./xml";
+import type { KeptPart, KeptRelation, WordObjectKind } from "../editor/WordObject";
+import { chartSvg, shapeSvg } from "./drawings";
+import { BASE_LINE, HEADER_FILL, HEADING_LOOK, STYLE_CODE, STYLE_INLINE_CODE, STYLE_QUOTE, STYLE_RULE } from "./exportDocx";
+import { DEFAULT_FONT, EMU_PER_PX, halfPointsToCss, twipsToPx, wordLineToCss } from "./units";
+import { attr, child, children, descendants, hasAncestor, outerXml, parseXml, tag, toggle, val } from "./xml";
+
+// What was found in the file that is worth telling the reader about.
+// "edit": can be changed here. "kept": shown, and saved back untouched. "changed": the editor
+// shows it in a simpler way than Word does.
+export interface ReportItem {
+  label: string;
+  count: number;
+  state: "edit" | "kept" | "changed";
+}
 
 export interface ImportedDocument {
   content: JSONContent;
   pageSetup: PageSetup;
+  report: ReportItem[];
 }
 
 type Mark = NonNullable<JSONContent["marks"]>[number];
@@ -15,20 +27,49 @@ type Mark = NonNullable<JSONContent["marks"]>[number];
 interface ParagraphStyle {
   heading?: number;
   kind?: "quote" | "code" | "rule";
-  align?: string;
   list?: { numId: string; level: number };
+  // The <w:pPr> and <w:rPr> of the style and of every style it is based on, base style first.
+  paragraph: Element[];
+  run: Element[];
+}
+const NO_STYLE: ParagraphStyle = { paragraph: [], run: [] };
+
+interface Relation {
+  type: string;
+  target: string;
+  external: boolean;
 }
 
 interface Package {
   zip: JSZip;
   relationships: Map<string, string>;
+  relations: Map<string, Relation>;
+  // Path of a part -> its content type.
+  contentType: (path: string) => string;
   images: Map<string, string>;
   paragraphStyles: Map<string, ParagraphStyle>;
   runStyles: Map<string, Element[]>;
+  // The style of a paragraph that names none, and the document-wide defaults (0 or 1 element).
+  defaultStyle: string;
+  defaults: { paragraph: Element[]; run: Element[] };
+  // Fonts the theme stands for ("majorHAnsi" and friends).
+  theme: { major?: string; minor?: string };
   // numId -> level -> <ol type> of that level, or null for a bullet
   listTypes: Map<string, Map<number, string | null>>;
+  // numId -> level -> the number the level starts at
+  listStarts: Map<string, Map<number, number>>;
+  // "numId:level" -> the last number given out, so a list that goes on after other text continues.
+  listCounters: Map<string, number>;
   footnotes: Map<string, string>;
   endnotes: Map<string, string>;
+  comments: Map<string, { author: string; date: string; text: string }>;
+  // Comments whose range is open at the text being read. Ranges cross paragraphs.
+  openComments: Set<string>;
+  // The paragraph being read: what its style gives every run in it.
+  paragraph: { run: Element[]; heading?: number };
+  // Kept objects, filled in with their files after the text is read (reading a file waits).
+  objects: { node: JSONContent; element: Element }[];
+  report: Map<string, ReportItem>;
   // How many tables deep the reader is. Past MAX_TABLE_DEPTH a table is read as plain blocks.
   tableDepth: number;
 }
@@ -39,7 +80,7 @@ const MAX_TABLE_DEPTH = 6;
 interface Parsed {
   node: JSONContent;
   // `type` is the <ol type> ("1", "a", "i", ...), null for a bullet list.
-  list?: { level: number; type: string | null };
+  list?: { level: number; type: string | null; numId: string };
   kind?: "quote" | "code";
 }
 
@@ -64,26 +105,50 @@ export async function importDocx(data: ArrayBuffer): Promise<ImportedDocument> {
   const documentXml = await zip.file("word/document.xml")?.async("text");
   if (!documentXml) throw new Error("This file is not a Word document (word/document.xml is missing).");
 
-  const relationships = await readRelationships(zip, "word/_rels/document.xml.rels");
+  const relations = await readRelations(zip, "word/_rels/document.xml.rels");
+  const relationships = new Map([...relations].map(([id, relation]) => [id, relation.target]));
+  const comments = new Map<string, { author: string; date: string; text: string }>();
+  const commentsXml = await zip.file("word/comments.xml")?.async("text");
+  for (const comment of commentsXml ? descendants(parseXml(commentsXml), "comment") : []) {
+    comments.set(attr(comment, "id") ?? "", { author: attr(comment, "author") ?? "", date: attr(comment, "date") ?? "", text: noteText(comment) });
+  }
   const pkg: Package = {
     zip,
     relationships,
+    relations,
+    contentType: await readContentTypes(zip),
     images: await readImages(zip, relationships),
     ...(await readStyles(zip)),
-    listTypes: await readNumbering(zip),
+    theme: await readTheme(zip),
+    ...(await readNumbering(zip)),
+    listCounters: new Map(),
     footnotes: await readNotes(zip, "word/footnotes.xml", "footnote"),
     endnotes: await readNotes(zip, "word/endnotes.xml", "endnote"),
+    comments,
+    openComments: new Set(),
+    paragraph: { run: [] },
+    objects: [],
+    report: new Map(),
     tableDepth: 0,
   };
 
   const body = child(parseXml(documentXml).documentElement, "body");
   if (!body) throw new Error("This Word document has no body.");
 
-  const content = group(blockElements(body).flatMap((element) => parseBlock(element, pkg)));
+  const content = group(blockElements(body).flatMap((element) => parseBlock(element, pkg)), pkg);
+  await Promise.all(pkg.objects.map((object) => fillObject(object.node, object.element, pkg)));
+  const pageSetup = await readPageSetup(body, pkg);
   return {
     content: { type: "doc", content: content.length ? content : [{ type: "paragraph" }] },
-    pageSetup: await readPageSetup(body, pkg),
+    pageSetup,
+    report: [...pkg.report.values()],
   };
+}
+
+function found(pkg: Package, state: ReportItem["state"], label: string) {
+  const item = pkg.report.get(label) ?? { label, count: 0, state };
+  item.count++;
+  pkg.report.set(label, item);
 }
 
 // ---------------------------------------------------------------- blocks
@@ -116,14 +181,7 @@ function parseBlock(element: Element, pkg: Package): Parsed[] {
 
 function parseParagraph(element: Element, pkg: Package): Parsed[] {
   const properties = child(element, "pPr");
-  const style = pkg.paragraphStyles.get(val(child(properties, "pStyle")) ?? "") ?? {};
-
-  const attrs: Record<string, unknown> = {};
-  const align = ALIGNMENTS[val(child(properties, "jc")) ?? ""] ?? style.align;
-  if (align) attrs.textAlign = align;
-  const spacing = child(properties, "spacing");
-  const line = Number(attr(spacing, "line"));
-  if (line && (attr(spacing, "lineRule") ?? "auto") === "auto") attrs.lineHeight = wordLineToCss(line);
+  const style = pkg.paragraphStyles.get(val(child(properties, "pStyle")) ?? pkg.defaultStyle) ?? NO_STYLE;
 
   // Direct numbering wins over numbering that comes from the style. numId 0 means "no list".
   const numbering = child(properties, "numPr");
@@ -131,8 +189,13 @@ function parseParagraph(element: Element, pkg: Package): Parsed[] {
   const level = Number(numbering ? (val(child(numbering, "ilvl")) ?? 0) : (style.list?.level ?? 0));
   const list =
     numId && numId !== "0" && !style.heading
-      ? { level, type: pkg.listTypes.get(numId)?.get(level) ?? null }
+      ? { level, type: pkg.listTypes.get(numId)?.get(level) ?? null, numId }
       : undefined;
+
+  // Quote, code and rule are the editor's own blocks: their look is not read from the style.
+  const styled = style.kind ? [] : [...pkg.defaults.paragraph, ...style.paragraph];
+  const attrs = paragraphFormat([...styled, ...(properties ? [properties] : [])], style.heading, !!list);
+  pkg.paragraph = { run: style.kind ? [] : [...pkg.defaults.run, ...style.run], heading: style.heading };
 
   const result: Parsed[] = [];
   if (toggle(properties, "pageBreakBefore")) result.push({ node: { type: "pageBreak" } });
@@ -156,7 +219,10 @@ function parseParagraph(element: Element, pkg: Package): Parsed[] {
     if (onlyBreak) return;
     // A paragraph that only anchors a text box would be an empty line above the box text.
     if (boxes.length && content.length === 0 && segments.length === 1) return;
-    if (style.kind === "rule" && content.length === 0) {
+    // An empty paragraph with a line under or over it is how Word draws a divider.
+    const border = child(properties, "pBdr");
+    const ruled = !!border && !list && (!!child(border, "bottom") || !!child(border, "top"));
+    if ((style.kind === "rule" || ruled) && content.length === 0) {
       result.push({ node: { type: "horizontalRule" } });
     } else if (style.kind === "code") {
       const text = content.map((node) => node.text ?? (node.type === "hardBreak" ? "\n" : "")).join("");
@@ -169,8 +235,56 @@ function parseParagraph(element: Element, pkg: Package): Parsed[] {
       result.push({ node, list, kind: style.kind === "quote" ? "quote" : undefined });
     }
   });
-  for (const box of boxes) result.push(...blockElements(box).flatMap((block) => parseBlock(block, pkg)));
+  for (const box of boxes) {
+    found(pkg, "changed", "Text boxes, their text is placed in the line of the document");
+    result.push(...blockElements(box).flatMap((block) => parseBlock(block, pkg)));
+  }
   return result;
+}
+
+// The value from the most specific source that has one. Sources go from the document
+// defaults, over the styles, to the element's own settings.
+function resolve<T>(sources: Element[], read: (properties: Element) => T | undefined): T | undefined {
+  for (let index = sources.length - 1; index >= 0; index--) {
+    const value = read(sources[index]!);
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+// Alignment, spacing, indents and shading of a paragraph. What equals the editor's own look
+// is left out, so a plain document stays plain.
+function paragraphFormat(sources: Element[], heading: number | undefined, inList: boolean): Record<string, unknown> {
+  const attrs: Record<string, unknown> = {};
+  const align = ALIGNMENTS[resolve(sources, (item) => val(child(item, "jc"))) ?? ""];
+  if (align) attrs.textAlign = align;
+
+  const spacing = (name: string) => resolve(sources, (item) => attr(child(item, "spacing"), name));
+  const line = Number(spacing("line"));
+  const rule = spacing("lineRule") ?? "auto";
+  if (line && rule === "auto" && line !== BASE_LINE) attrs.lineHeight = wordLineToCss(line);
+  else if (line && rule === "exact") attrs.lineHeight = `${line / 20}pt`;
+
+  const look = heading ? HEADING_LOOK[heading - 1]! : { before: 0, after: 8 };
+  const before = spacing("before");
+  const after = spacing("after");
+  if (before !== undefined && Number(before) / 20 !== look.before) attrs.spaceBefore = Number(before) / 20;
+  if (after !== undefined && Number(after) / 20 !== look.after) attrs.spaceAfter = Number(after) / 20;
+
+  // The indent of a list item belongs to its list level.
+  if (!inList) {
+    const indent = (...names: string[]) => twipsToPx(Number(resolve(sources, (item) => names.map((name) => attr(child(item, "ind"), name)).find((value) => value !== undefined)))) || 0;
+    const left = indent("left", "start");
+    const right = indent("right", "end");
+    const first = indent("firstLine") || -indent("hanging");
+    if (left) attrs.indentLeft = left;
+    if (right) attrs.indentRight = right;
+    if (first) attrs.indentFirst = first;
+  }
+
+  const fill = resolve(sources, (item) => attr(child(item, "shd"), "fill"));
+  if (fill && fill !== "auto") attrs.shade = `#${fill.toLowerCase()}`;
+  return attrs;
 }
 
 // True when `name` sits between `element` and `stop` (a text box inside another text box).
@@ -216,7 +330,7 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
       if (continues && origin) {
         origin.attrs!.rowspan += 1;
       } else {
-        const content = group(blockElements(cell).flatMap((block) => parseBlock(block, pkg)));
+        const content = group(blockElements(cell).flatMap((block) => parseBlock(block, pkg)), pkg);
         const fill = attr(child(properties, "shd"), "fill")?.toLowerCase();
         // The grey of a header cell is the editor's own look, not a chosen color.
         const hasColor = fill && fill !== "auto" && !(isHeader && fill === HEADER_FILL.toLowerCase());
@@ -247,7 +361,7 @@ function tableRows(table: Element): Element[] {
 }
 
 // Turns the flat paragraph stream into nested lists, blockquotes and code blocks.
-function group(parsed: Parsed[]): JSONContent[] {
+function group(parsed: Parsed[], pkg: Package): JSONContent[] {
   const output: JSONContent[] = [];
   // Open lists, outermost first.
   let lists: { node: JSONContent; level: number; type: string | null }[] = [];
@@ -268,9 +382,11 @@ function group(parsed: Parsed[]): JSONContent[] {
         const { type } = item.list;
         // The editor already numbers 1. a. i. by depth: only keep a format that differs from that.
         const automatic = ["1", "a", "i"][level % 3];
+        // A list that comes back after other text goes on counting, like in Word.
+        const start = (pkg.listCounters.get(counter(item.list)) ?? (pkg.listStarts.get(item.list.numId)?.get(item.list.level) ?? 1) - 1) + 1;
         const node: JSONContent = !type
           ? { type: "bulletList", content: [] }
-          : { type: "orderedList", attrs: type === automatic ? {} : { type }, content: [] };
+          : { type: "orderedList", attrs: { ...(type === automatic ? {} : { type }), ...(start === 1 ? {} : { start }) }, content: [] };
         const parentItem = lists.at(-1)?.node.content?.at(-1);
         if (parentItem) parentItem.content!.push(node);
         else output.push(node);
@@ -280,6 +396,10 @@ function group(parsed: Parsed[]): JSONContent[] {
       // List items hold plain paragraphs: a heading inside a list keeps its text only.
       const paragraph = { ...item.node, type: "paragraph", attrs: { ...item.node.attrs, level: undefined } };
       current.node.content!.push({ type: "listItem", content: [paragraph] });
+      const first = pkg.listStarts.get(item.list.numId)?.get(item.list.level) ?? 1;
+      pkg.listCounters.set(counter(item.list), (pkg.listCounters.get(counter(item.list)) ?? first - 1) + 1);
+      // A new item starts the numbering of the levels below it again.
+      for (let deeper = item.list.level + 1; deeper < 9; deeper++) pkg.listCounters.delete(`${item.list.numId}:${deeper}`);
     } else if (item.kind === "quote") {
       if (previous?.type === "blockquote") previous.content!.push(item.node);
       else output.push({ type: "blockquote", content: [item.node] });
@@ -293,6 +413,8 @@ function group(parsed: Parsed[]): JSONContent[] {
   }
   return output;
 }
+
+const counter = (list: { numId: string; level: number }) => `${list.numId}:${list.level}`;
 
 // ---------------------------------------------------------------- inline content
 
@@ -320,8 +442,29 @@ function parseInlines(parent: Element, pkg: Package, marks: Mark[]): JSONContent
         output.push(...parseInlines(element, pkg, href ? [...marks, { type: "link", attrs: { href } }] : marks));
         break;
       }
-      // Wrappers whose content is ordinary runs. <w:del> (tracked deletion) is skipped on purpose.
+      // Tracked changes. Moved text is a deletion where it was and an insertion where it went.
       case "ins":
+      case "moveTo":
+      case "del":
+      case "moveFrom": {
+        const type = tag(element) === "ins" || tag(element) === "moveTo" ? "insertion" : "deletion";
+        found(pkg, "edit", "Tracked changes");
+        output.push(...parseInlines(element, pkg, [...marks, { type, attrs: { author: attr(element, "author") ?? "", date: attr(element, "date") ?? "" } }]));
+        break;
+      }
+      case "commentRangeStart":
+        if (pkg.comments.has(attr(element, "id") ?? "")) found(pkg, "edit", "Comments");
+        pkg.openComments.add(attr(element, "id") ?? "");
+        break;
+      case "commentRangeEnd":
+        pkg.openComments.delete(attr(element, "id") ?? "");
+        break;
+      case "oMath":
+      case "oMathPara":
+        found(pkg, "kept", "Equations");
+        output.push({ type: "math", attrs: { omml: outerXml(element) } });
+        break;
+      // Wrappers whose content is ordinary runs.
       case "smartTag":
       case "fldSimple":
       case "sdtContent":
@@ -335,7 +478,13 @@ function parseInlines(parent: Element, pkg: Package, marks: Mark[]): JSONContent
 
 function parseRun(run: Element, pkg: Package, inherited: Mark[]): JSONContent[] {
   const isLink = inherited.some((mark) => mark.type === "link");
-  const marks = [...inherited, ...runMarks(run, pkg, isLink)];
+  const own = runMarks(run, pkg, isLink);
+  if (!own) return []; // hidden text
+  const comments = [...pkg.openComments].flatMap((id) => {
+    const comment = pkg.comments.get(id);
+    return comment ? [{ type: "comment", attrs: { id, ...comment } }] : [];
+  });
+  const marks = [...inherited, ...comments, ...own];
   const output: JSONContent[] = [];
   const text = (value: string) => {
     if (!value) return;
@@ -347,10 +496,19 @@ function parseRun(run: Element, pkg: Package, inherited: Mark[]): JSONContent[] 
   for (const element of children(run)) {
     switch (tag(element)) {
       case "t":
+      case "delText":
         text(element.textContent ?? "");
         break;
       case "tab":
+      case "ptab":
         text("\t");
+        break;
+      case "softHyphen":
+        text("\u00ad");
+        break;
+      case "sym":
+        // A character picked from a symbol font, the run names the font.
+        text(String.fromCodePoint(parseInt(attr(element, "char") ?? "", 16) || 0x25a1));
         break;
       case "noBreakHyphen":
         text("‑");
@@ -368,9 +526,11 @@ function parseRun(run: Element, pkg: Package, inherited: Mark[]): JSONContent[] 
         break;
       }
       case "drawing":
-      case "pict": {
-        const image = parseImage(element, pkg);
-        if (image) output.push(image);
+      case "pict":
+      case "object":
+      case "AlternateContent": {
+        const node = (tag(element) === "AlternateContent" ? undefined : parseImage(element, pkg)) ?? parseObject(element, pkg);
+        if (node) output.push(node);
         break;
       }
     }
@@ -378,24 +538,20 @@ function parseRun(run: Element, pkg: Package, inherited: Mark[]): JSONContent[] 
   return output;
 }
 
-function runMarks(run: Element, pkg: Package, isLink: boolean): Mark[] {
-  const direct = child(run, "rPr");
-  const styleId = val(child(direct, "rStyle")) ?? "";
-  // Inline code allows no other formatting next to it.
-  if (styleId === STYLE_INLINE_CODE) return [{ type: "code" }];
-  // Character style first, then the run's own formatting on top.
-  const sources = [...(pkg.runStyles.get(styleId) ?? []), ...(direct ? [direct] : [])];
-  const marks: Mark[] = [];
+const TOGGLES = ["bold", "italic", "underline", "strike", "superscript", "subscript"];
+
+// The formatting a list of <w:rPr> gives, later ones on top of earlier ones.
+function readRun(sources: Element[], pkg: Package, isLink: boolean) {
   const style: Record<string, string> = {};
   const flags: Record<string, boolean> = {};
-
   for (const properties of sources) {
     const set = (mark: string, value: boolean | undefined) => {
       if (value !== undefined) flags[mark] = value;
     };
     set("bold", toggle(properties, "b"));
     set("italic", toggle(properties, "i"));
-    set("strike", toggle(properties, "strike"));
+    set("strike", toggle(properties, "strike") ?? toggle(properties, "dstrike"));
+    set("hidden", toggle(properties, "vanish"));
     // Links are already underlined and colored by the editor.
     if (!isLink) set("underline", toggle(properties, "u"));
 
@@ -408,15 +564,46 @@ function runMarks(run: Element, pkg: Package, isLink: boolean): Mark[] {
     if (color && color !== "auto" && !isLink) style.color = `#${color.toLowerCase()}`;
     const size = Number(val(child(properties, "sz")));
     if (size) style.fontSize = halfPointsToCss(size);
-    const font = attr(child(properties, "rFonts"), "ascii");
+    const fonts = child(properties, "rFonts");
+    const themed = attr(fonts, "asciiTheme");
+    const font = attr(fonts, "ascii") ?? (themed ? pkg.theme[themed.startsWith("major") ? "major" : "minor"] : undefined);
     if (font) style.fontFamily = font;
     const fill = attr(child(properties, "shd"), "fill");
     if (fill && fill !== "auto") style.backgroundColor = `#${fill.toLowerCase()}`;
     const highlight = HIGHLIGHTS[val(child(properties, "highlight")) ?? ""];
     if (highlight) style.backgroundColor = highlight;
+    const caps = toggle(properties, "caps") ? "all" : toggle(properties, "smallCaps") ? "small" : undefined;
+    if (caps) style.caps = caps;
+    else if (child(properties, "caps") || child(properties, "smallCaps")) delete style.caps;
   }
+  return { style, flags };
+}
 
-  for (const [type, on] of Object.entries(flags)) if (on) marks.push({ type });
+// The marks of a run, or undefined for hidden text.
+function runMarks(run: Element, pkg: Package, isLink: boolean): Mark[] | undefined {
+  const direct = child(run, "rPr");
+  const styleId = val(child(direct, "rStyle")) ?? "";
+  // Inline code allows no other formatting next to it.
+  if (styleId === STYLE_INLINE_CODE) return [{ type: "code" }];
+
+  // What the styles give (document defaults, paragraph style, character style), then the
+  // run's own formatting on top.
+  const styled = readRun([...pkg.paragraph.run, ...(pkg.runStyles.get(styleId) ?? [])], pkg, isLink);
+  const own = readRun(direct ? [direct] : [], pkg, isLink);
+  // A style that asks for what the editor shows anyway is not formatting worth keeping.
+  const { heading } = pkg.paragraph;
+  const look: Record<string, string[]> = {
+    fontFamily: [DEFAULT_FONT.toLowerCase(), "carlito"],
+    fontSize: [halfPointsToCss(heading ? HEADING_LOOK[heading - 1]!.size : 24)],
+    color: ["#222325", "#000000"],
+  };
+  for (const [key, plain] of Object.entries(look)) if (plain.includes(styled.style[key]?.toLowerCase() ?? "")) delete styled.style[key];
+  if (heading) delete styled.flags.bold;
+
+  const flags = { ...styled.flags, ...own.flags };
+  const style = { ...styled.style, ...own.style };
+  if (flags.hidden) return undefined;
+  const marks: Mark[] = TOGGLES.filter((type) => flags[type]).map((type) => ({ type }));
   if (Object.keys(style).length) marks.push({ type: "textStyle", attrs: style });
   return marks;
 }
@@ -432,18 +619,132 @@ function parseImage(drawing: Element, pkg: Package): JSONContent | undefined {
   return { type: "image", attrs: { src, width, height } };
 }
 
+// ---------------------------------------------------------------- kept objects
+
+const OBJECT_LABELS: Record<WordObjectKind, string> = {
+  chart: "Charts",
+  diagram: "SmartArt",
+  shape: "Shapes",
+  object: "Embedded objects",
+  picture: "Pictures in a format browsers cannot show",
+};
+
+// A chart, SmartArt, shape or embedded object: kept as the XML it is. Its files are added
+// by fillObject once the text is read.
+function parseObject(element: Element, pkg: Package): JSONContent | undefined {
+  // The text of a text box is read by parseParagraph. Keeping the box too would show it twice.
+  if (descendants(element, "txbxContent").length) return undefined;
+  const uri = attr(descendants(element, "graphicData")[0], "uri") ?? "";
+  const kind: WordObjectKind = uri.endsWith("/chart")
+    ? "chart"
+    : uri.endsWith("/diagram")
+      ? "diagram"
+      : tag(element) === "object"
+        ? "object"
+        : descendants(element, "blip").length || descendants(element, "imagedata").length
+          ? "picture"
+          : "shape";
+  found(pkg, "kept", OBJECT_LABELS[kind]);
+
+  const extent = descendants(element, "extent")[0];
+  // VML sizes are in the style: "width:120pt;height:60pt".
+  const css = attr(descendants(element, "shape")[0], "style") ?? "";
+  const points = (name: string) => Math.round(parseFloat(css.match(new RegExp(`(?:^|;)\\s*${name}:\\s*([\\d.]+)pt`))?.[1] ?? "") / 0.75);
+  const width = Math.round(Number(attr(extent, "cx")) / EMU_PER_PX) || points("width") || 240;
+  const height = Math.round(Number(attr(extent, "cy")) / EMU_PER_PX) || points("height") || 120;
+
+  const node: JSONContent = { type: "wordObject", attrs: { kind, xml: "", relations: [], parts: [], preview: "", width, height } };
+  pkg.objects.push({ node, element });
+  return node;
+}
+
+// "word/charts/" + "../embeddings/a.xlsx" -> "word/embeddings/a.xlsx"
+function resolvePath(folder: string, target: string): string {
+  if (target.startsWith("/")) return target.slice(1);
+  const path: string[] = [];
+  for (const piece of `${folder}${target}`.split("/")) {
+    if (piece === "..") path.pop();
+    else if (piece && piece !== ".") path.push(piece);
+  }
+  return path.join("/");
+}
+
+const relsPath = (path: string) => path.replace(/([^/]+)$/, "_rels/$1.rels");
+
+// Adds what the object needs to be written back: its XML with the relationship ids renamed
+// to k0, k1... (ids are only unique inside one file), those relationships, and every file
+// they lead to. Also draws the picture shown in the editor.
+async function fillObject(node: JSONContent, element: Element, pkg: Package) {
+  const attrs = node.attrs!;
+  const relations: KeptRelation[] = [];
+  const parts = new Map<string, KeptPart>();
+
+  const addPart = async (path: string): Promise<void> => {
+    const file = pkg.zip.file(path);
+    if (!file || parts.has(path)) return;
+    parts.set(path, { path, type: pkg.contentType(path), data: await file.async("base64") });
+    const rels = pkg.zip.file(relsPath(path));
+    if (!rels) return;
+    parts.set(rels.name, { path: rels.name, type: "", data: await rels.async("base64") });
+    const folder = path.slice(0, path.lastIndexOf("/") + 1);
+    for (const relation of (await readRelations(pkg.zip, rels.name)).values()) {
+      if (!relation.external) await addPart(resolvePath(folder, relation.target));
+    }
+  };
+
+  const renamed = new Map<string, string>();
+  // Relationship attributes: r:id, r:embed, r:link, r:pict, and r:dm, r:lo, r:qs, r:cs of SmartArt.
+  attrs.xml = outerXml(element).replace(/(\sr:\w+=")([^"]*)"/g, (whole, name: string, id: string) => {
+    const relation = pkg.relations.get(id);
+    if (!relation) return whole;
+    if (!renamed.has(id)) {
+      renamed.set(id, `k${renamed.size}`);
+      relations.push({ id: renamed.get(id)!, ...relation });
+    }
+    return `${name}${renamed.get(id)}"`;
+  });
+  await Promise.all(relations.filter((relation) => !relation.external).map((relation) => addPart(resolvePath("word/", relation.target))));
+  attrs.relations = relations;
+  attrs.parts = [...parts.values()];
+
+  const chart = relations.find((relation) => relation.type.endsWith("/chart"));
+  const chartXml = chart && (await pkg.zip.file(resolvePath("word/", chart.target))?.async("text"));
+  const picture = relations.map((relation) => pkg.images.get(relation.target)).find(Boolean);
+  attrs.preview = (chartXml && chartSvg(parseXml(chartXml).documentElement, attrs.width, attrs.height)) || picture || shapeSvg(element, attrs.width, attrs.height) || "";
+}
+
 // ---------------------------------------------------------------- package parts
 
-async function readRelationships(zip: JSZip, path: string): Promise<Map<string, string>> {
-  const relationships = new Map<string, string>();
+async function readRelations(zip: JSZip, path: string): Promise<Map<string, Relation>> {
+  const relations = new Map<string, Relation>();
   const xml = await zip.file(path)?.async("text");
-  if (!xml) return relationships;
+  if (!xml) return relations;
   for (const relationship of descendants(parseXml(xml), "Relationship")) {
     const id = attr(relationship, "Id");
     const target = attr(relationship, "Target");
-    if (id && target) relationships.set(id, target);
+    if (id && target) relations.set(id, { type: attr(relationship, "Type") ?? "", target, external: attr(relationship, "TargetMode") === "External" });
   }
-  return relationships;
+  return relations;
+}
+
+// Content type of a part: its own entry in [Content_Types].xml, else the one of its extension.
+async function readContentTypes(zip: JSZip): Promise<(path: string) => string> {
+  const xml = await zip.file("[Content_Types].xml")?.async("text");
+  const types = new Map<string, string>();
+  for (const entry of xml ? children(parseXml(xml).documentElement) : []) {
+    const key = attr(entry, "PartName") ?? `.${attr(entry, "Extension")?.toLowerCase()}`;
+    types.set(key, attr(entry, "ContentType") ?? "");
+  }
+  return (path) => types.get(`/${path}`) ?? types.get(`.${path.split(".").pop()?.toLowerCase()}`) ?? "";
+}
+
+async function readTheme(zip: JSZip): Promise<Package["theme"]> {
+  const path = Object.keys(zip.files).find((name) => /^word\/theme\/[^/]+\.xml$/.test(name));
+  const xml = path && (await zip.file(path)?.async("text"));
+  if (!xml) return {};
+  const root = parseXml(xml);
+  const face = (name: string) => attr(child(descendants(root, name)[0], "latin"), "typeface") || undefined;
+  return { major: face("majorFont"), minor: face("minorFont") };
 }
 
 // Relationship target -> data URL, for every image the browser can show.
@@ -459,16 +760,27 @@ async function readImages(zip: JSZip, relationships: Map<string, string>): Promi
   return images;
 }
 
-async function readStyles(zip: JSZip): Promise<Pick<Package, "paragraphStyles" | "runStyles">> {
+const present = <T>(item: T | undefined): item is T => item !== undefined;
+
+async function readStyles(zip: JSZip): Promise<Pick<Package, "paragraphStyles" | "runStyles" | "defaultStyle" | "defaults">> {
   const paragraphStyles = new Map<string, ParagraphStyle>();
   const runStyles = new Map<string, Element[]>();
   const xml = await zip.file("word/styles.xml")?.async("text");
-  if (!xml) return { paragraphStyles, runStyles };
+  if (!xml) return { paragraphStyles, runStyles, defaultStyle: "", defaults: { paragraph: [], run: [] } };
+  const root = parseXml(xml);
+  const documentDefaults = descendants(root, "docDefaults")[0];
+  const defaults = {
+    paragraph: [child(child(documentDefaults, "pPrDefault"), "pPr")].filter(present),
+    run: [child(child(documentDefaults, "rPrDefault"), "rPr")].filter(present),
+  };
+  let defaultStyle = "";
 
   const byId = new Map<string, Element>();
-  for (const style of descendants(parseXml(xml), "style")) {
+  for (const style of descendants(root, "style")) {
     const id = attr(style, "styleId");
-    if (id) byId.set(id, style);
+    if (!id) continue;
+    byId.set(id, style);
+    if (attr(style, "type") === "paragraph" && ["1", "true"].includes(attr(style, "default") ?? "")) defaultStyle = id;
   }
   // A style and everything it is based on, base style first.
   const chain = (id: string): Element[] => {
@@ -484,12 +796,15 @@ async function readStyles(zip: JSZip): Promise<Pick<Package, "paragraphStyles" |
   for (const [id, style] of byId) {
     const styles = chain(id);
     if (attr(style, "type") === "character") {
-      runStyles.set(id, styles.map((item) => child(item, "rPr")).filter((item) => !!item));
+      runStyles.set(id, styles.map((item) => child(item, "rPr")).filter(present));
       continue;
     }
     if (attr(style, "type") !== "paragraph") continue;
 
-    const resolved: ParagraphStyle = {};
+    const resolved: ParagraphStyle = {
+      paragraph: styles.map((item) => child(item, "pPr")).filter(present),
+      run: styles.map((item) => child(item, "rPr")).filter(present),
+    };
     for (const item of styles) {
       const name = (val(child(item, "name")) ?? "").toLowerCase();
       const itemId = attr(item, "styleId");
@@ -504,15 +819,13 @@ async function readStyles(zip: JSZip): Promise<Pick<Package, "paragraphStyles" |
       else if (itemId === STYLE_RULE) resolved.kind = "rule";
       else if (itemId === STYLE_QUOTE || name === "quote" || name === "intense quote") resolved.kind = "quote";
 
-      const align = ALIGNMENTS[val(child(properties, "jc")) ?? ""];
-      if (align) resolved.align = align;
       const numbering = child(properties, "numPr");
       const numId = val(child(numbering, "numId"));
       if (numId) resolved.list = { numId, level: Number(val(child(numbering, "ilvl")) ?? 0) };
     }
     paragraphStyles.set(id, resolved);
   }
-  return { paragraphStyles, runStyles };
+  return { paragraphStyles, runStyles, defaultStyle, defaults };
 }
 
 const LIST_TYPES: Record<string, string | null> = {
@@ -527,42 +840,62 @@ async function readNotes(zip: JSZip, path: string, tag: string): Promise<Map<str
   for (const note of descendants(parseXml(xml), tag)) {
     // Word stores the separator lines between text and notes as notes too.
     if (attr(note, "type")?.toLowerCase().includes("separator")) continue;
-    const lines = descendants(note, "p").map((paragraph) =>
-      descendants(paragraph, "t").map((text) => text.textContent ?? "").join(""),
-    );
-    notes.set(attr(note, "id") ?? "", lines.join("\n").trim());
+    notes.set(attr(note, "id") ?? "", noteText(note));
   }
   return notes;
 }
 
-async function readNumbering(zip: JSZip): Promise<Package["listTypes"]> {
-  const ordered: Package["listTypes"] = new Map();
+// The plain text of a note or comment, one line per paragraph.
+const noteText = (note: Element) =>
+  descendants(note, "p")
+    .map((paragraph) => descendants(paragraph, "t").map((text) => text.textContent ?? "").join(""))
+    .join("\n")
+    .trim();
+
+async function readNumbering(zip: JSZip): Promise<Pick<Package, "listTypes" | "listStarts">> {
+  const listTypes: Package["listTypes"] = new Map();
+  const listStarts: Package["listStarts"] = new Map();
   const xml = await zip.file("word/numbering.xml")?.async("text");
-  if (!xml) return ordered;
+  if (!xml) return { listTypes, listStarts };
   const root = parseXml(xml);
 
-  const abstracts = new Map<string, Map<number, string | null>>();
+  const abstracts = new Map<string, { types: Map<number, string | null>; starts: Map<number, number> }>();
   for (const abstract of descendants(root, "abstractNum")) {
-    const levels = new Map<number, string | null>();
+    const types = new Map<number, string | null>();
+    const starts = new Map<number, number>();
     for (const level of children(abstract, "lvl")) {
       const format = val(child(level, "numFmt")) ?? "decimal";
-      levels.set(Number(attr(level, "ilvl")), format in LIST_TYPES ? LIST_TYPES[format]! : "1");
+      types.set(Number(attr(level, "ilvl")), format in LIST_TYPES ? LIST_TYPES[format]! : "1");
+      starts.set(Number(attr(level, "ilvl")), Number(val(child(level, "start")) ?? 1));
     }
-    abstracts.set(attr(abstract, "abstractNumId") ?? "", levels);
+    abstracts.set(attr(abstract, "abstractNumId") ?? "", { types, starts });
   }
   for (const num of descendants(root, "num")) {
-    const levels = abstracts.get(val(child(num, "abstractNumId")) ?? "");
-    if (levels) ordered.set(attr(num, "numId") ?? "", levels);
+    const abstract = abstracts.get(val(child(num, "abstractNumId")) ?? "");
+    if (!abstract) continue;
+    const id = attr(num, "numId") ?? "";
+    // A list may start its levels at another number than its definition says.
+    const starts = new Map(abstract.starts);
+    for (const override of children(num, "lvlOverride")) {
+      const start = val(child(override, "startOverride"));
+      if (start !== undefined) starts.set(Number(attr(override, "ilvl")), Number(start));
+    }
+    listTypes.set(id, abstract.types);
+    listStarts.set(id, starts);
   }
-  return ordered;
+  return { listTypes, listStarts };
 }
 
 // ---------------------------------------------------------------- page setup
 
 async function readPageSetup(body: Element, pkg: Package): Promise<PageSetup> {
   // The last section describes the document as a whole.
-  const section = descendants(body, "sectPr").at(-1);
+  const sections = descendants(body, "sectPr");
+  const section = sections.at(-1);
   if (!section) return DEFAULT_PAGE_SETUP;
+  if (sections.length > 1) found(pkg, "changed", "Sections, the page setup of the last one is used for every page");
+  if (sections.some((item) => Number(attr(child(item, "cols"), "num")) > 1)) found(pkg, "changed", "Text in columns, shown as one column");
+  if (sections.some((item) => child(item, "titlePg"))) found(pkg, "changed", "A different first page header, one header is used for every page");
   const setup = { ...DEFAULT_PAGE_SETUP };
 
   const size = child(section, "pgSz");
@@ -600,6 +933,8 @@ const EDGE_MARKS = ["bold", "italic", "underline", "strike", "textStyle"];
 // and "{total}".
 function readEdge(root: Document, pkg: Package): Edge {
   const edge: Edge = { left: [], center: [], right: [] };
+  // A slot only takes the formatting written on the text itself.
+  pkg.paragraph = { run: [] };
   // Text with the same formatting as the piece before it joins that piece.
   const add = (list: JSONContent[], text: string, marks: Mark[]) => {
     if (!text) return;
@@ -617,7 +952,7 @@ function readEdge(root: Document, pkg: Package): Edge {
 
     for (const element of descendants(paragraph)) {
       const run = tag(element) === "fldSimple" ? child(element, "r") : element.parentElement;
-      const marks = run && tag(run) === "r" ? runMarks(run, pkg, false).filter((mark) => EDGE_MARKS.includes(mark.type)) : [];
+      const marks = run && tag(run) === "r" ? (runMarks(run, pkg, false) ?? []).filter((mark) => EDGE_MARKS.includes(mark.type)) : [];
       const text = (value: string) => add(segments.at(-1)!, value, marks);
       switch (tag(element)) {
         case "fldSimple":

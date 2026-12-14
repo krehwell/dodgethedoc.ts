@@ -24,7 +24,7 @@ import type { CSSProperties } from "react";
 import { wordSpacingToCss } from "../docx/units";
 import { Divider, MenuItem, RibbonGroup, Row, Rows, Swatches, ToolbarButton, ToolbarMenu, ToolbarSelect } from "./controls";
 import { FONT_FAMILIES, FONT_SIZES, HIGHLIGHT_COLORS, LINE_SPACINGS, LIST_FORMATS, TEXT_COLORS, TEXT_STYLES } from "./options";
-import { ALIGNS, type ToolState, setAlign, setTextStyle } from "./toolState";
+import { ALIGNS, type ToolState, indent, setAlign, setTextStyle } from "./toolState";
 
 const ICON = 16;
 export const ALIGN_ICONS = {
@@ -121,8 +121,8 @@ export function HomeTab({ editor, state }: { editor: Editor; state: ToolState })
                 ))
               }
             </ToolbarMenu>
-            <ToolbarButton label="Outdent" disabled={!state.canOutdent} onClick={() => chain().liftListItem("listItem").run()}><IndentDecrease size={ICON} /></ToolbarButton>
-            <ToolbarButton label="Indent" disabled={!state.canIndent} onClick={() => chain().sinkListItem("listItem").run()}><IndentIncrease size={ICON} /></ToolbarButton>
+            <ToolbarButton label="Outdent" disabled={!state.canOutdent} onClick={() => indent(editor, -1)}><IndentDecrease size={ICON} /></ToolbarButton>
+            <ToolbarButton label="Indent" disabled={!state.canIndent} onClick={() => indent(editor, 1)}><IndentIncrease size={ICON} /></ToolbarButton>
           </Row>
           <Row>
             {ALIGNS.map((align) => (

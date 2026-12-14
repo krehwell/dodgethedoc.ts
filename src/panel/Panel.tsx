@@ -2,13 +2,15 @@ import type { Editor } from "@tiptap/core";
 import type { PageSetup } from "../editor/pageSetup";
 import { DocumentPanel } from "./DocumentPanel";
 import { PreviewPanel } from "./PreviewPanel";
+import { ReviewPanel } from "./ReviewPanel";
 import { SelectionPanel } from "./SelectionPanel";
 
-export type PanelTab = "selection" | "document" | "preview";
+export type PanelTab = "selection" | "document" | "review" | "preview";
 
 const TABS: { id: PanelTab; label: string }[] = [
   { id: "selection", label: "Selection" },
   { id: "document", label: "Document" },
+  { id: "review", label: "Review" },
 ]; // "preview" (the Word preview) is opened from the View tab and shows its tab only then.
 
 interface Props {
@@ -35,6 +37,7 @@ export function Panel({ editor, counts, tab, onTab, pageSetup, onPageSetup }: Pr
       <div className="panel-body">
         {tab === "selection" && <SelectionPanel editor={editor} counts={counts} />}
         {tab === "document" && <DocumentPanel pageSetup={pageSetup} onPageSetup={onPageSetup} />}
+        {tab === "review" && <ReviewPanel editor={editor} />}
         {tab === "preview" && <PreviewPanel editor={editor} pageSetup={pageSetup} />}
       </div>
     </aside>

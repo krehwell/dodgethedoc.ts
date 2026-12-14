@@ -1,7 +1,12 @@
 import type { JSONContent } from "@tiptap/core";
+import JSZip from "jszip";
 import {
   AlignmentType,
   BorderStyle,
+  CommentRangeEnd,
+  CommentRangeStart,
+  CommentReference,
+  DeletedTextRun,
   EndnoteReferenceRun,
   FootnoteReferenceRun,
   Document,
@@ -9,8 +14,12 @@ import {
   Footer,
   Header,
   HeadingLevel,
+  type ICommentOptions,
   ImageRun,
+  ImportedXmlComponent,
+  InsertedTextRun,
   LevelFormat,
+  LineRuleType,
   PageBreak,
   PageNumber,
   PageOrientation,
@@ -29,6 +38,7 @@ import {
   WidthType,
 } from "docx";
 import { type Edge, type PageSetup, pageDimensions } from "../editor/pageSetup";
+import type { KeptPart, KeptRelation } from "../editor/WordObject";
 import {
   DEFAULT_FONT,
   cssColorToHex,
@@ -43,6 +53,19 @@ export const STYLE_QUOTE = "Quote";
 export const STYLE_CODE = "Code";
 export const STYLE_RULE = "HorizontalRule";
 export const STYLE_INLINE_CODE = "InlineCode";
+
+// The look the editor gives a paragraph that sets nothing, as the file stores it. The reader
+// leaves out what equals it. Line spacing is in 240ths of a line, sizes in half-points,
+// the space before and after in points. Must match document.css.
+export const BASE_LINE = 276;
+export const HEADING_LOOK = [
+  { size: 36, before: 18, after: 6 },
+  { size: 30, before: 16, after: 6 },
+  { size: 26, before: 14, after: 6 },
+  { size: 24, before: 12, after: 6 },
+  { size: 22, before: 12, after: 6 },
+  { size: 20, before: 12, after: 6 },
+];
 
 // The grey of a header cell that has no color of its own.
 export const HEADER_FILL = "F1F3F5";
@@ -84,10 +107,17 @@ interface ImageData {
 interface Context {
   images: Map<string, ImageData>;
   contentWidth: number;
-  // Every ordered list restarts at 1, which needs its own numbering instance.
+  // Every list numbers on its own, which needs its own numbering instance.
   nextListInstance: number;
+  // The numbered list definitions in use, by reference (format and first number).
+  listConfigs: Map<string, ReturnType<typeof listLevels>>;
   footnotes: Record<number, { children: Paragraph[] }>;
   endnotes: Record<number, { children: Paragraph[] }>;
+  comments: CommentRanges;
+  // Tracked changes need an id that is unique in the file.
+  nextChange: number;
+  // Relationships and files of the kept Word objects, added to the package at the end.
+  kept: { objects: number; relations: KeptRelation[]; parts: Map<string, KeptPart> };
 }
 
 interface ListPosition {
@@ -103,8 +133,12 @@ export async function exportDocx(content: JSONContent, setup: PageSetup): Promis
     images: await loadImages(content),
     contentWidth,
     nextListInstance: 1,
+    listConfigs: new Map(),
     footnotes: {},
     endnotes: {},
+    comments: commentRanges(content),
+    nextChange: 1,
+    kept: { objects: 0, relations: [], parts: new Map() },
   };
   // Built first: walking the body fills in the notes used below.
   const body = blocks(content.content ?? [], context);
@@ -113,14 +147,11 @@ export async function exportDocx(content: JSONContent, setup: PageSetup): Promis
     creator: "dodgethedoc",
     styles: documentStyles(),
     numbering: {
-      config: [
-        listLevels(BULLETS),
-        listLevels(NUMBERS),
-        ...(Object.keys(ORDERED_FORMATS) as OrderedType[]).map((type) => listLevels(`${NUMBERS}-${type}`, type)),
-      ],
+      config: [listLevels(BULLETS), ...context.listConfigs.values()],
     },
     footnotes: context.footnotes,
     endnotes: context.endnotes,
+    comments: { children: context.comments.list },
     sections: [
       {
         properties: {
@@ -147,7 +178,36 @@ export async function exportDocx(content: JSONContent, setup: PageSetup): Promis
       },
     ],
   });
-  return Packer.toBlob(document);
+  const blob = await Packer.toBlob(document);
+  return context.kept.relations.length ? addKeptParts(blob, context.kept) : blob;
+}
+
+const escapeXml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+
+// The docx library only writes what it built itself. The files of kept objects (chart data,
+// embedded sheets...) go into the finished package by hand: the files, the document's
+// relationships to them, and their content types.
+async function addKeptParts(blob: Blob, kept: Context["kept"]): Promise<Blob> {
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+  const append = async (path: string, closing: string, entries: string[]) => {
+    const text = await zip.file(path)!.async("text");
+    zip.file(path, text.replace(closing, entries.join("") + closing));
+  };
+  for (const part of kept.parts.values()) zip.file(part.path, part.data, { base64: true });
+  await append(
+    "word/_rels/document.xml.rels",
+    "</Relationships>",
+    kept.relations.map(
+      (relation) =>
+        `<Relationship Id="${relation.id}" Type="${escapeXml(relation.type)}" Target="${escapeXml(relation.target)}"${relation.external ? ' TargetMode="External"' : ""}/>`,
+    ),
+  );
+  await append(
+    "[Content_Types].xml",
+    "</Types>",
+    [...kept.parts.values()].filter((part) => part.type).map((part) => `<Override PartName="/${escapeXml(part.path)}" ContentType="${escapeXml(part.type)}"/>`),
+  );
+  return zip.generateAsync({ type: "blob", mimeType: blob.type });
 }
 
 // ---------------------------------------------------------------- blocks
@@ -193,17 +253,38 @@ function block(node: JSONContent, context: Context, extra: IParagraphOptions): B
 }
 
 function paragraphProps(node: JSONContent): IParagraphOptions {
-  const align = node.attrs?.textAlign as keyof typeof ALIGNMENTS | undefined;
-  const lineHeight = node.attrs?.lineHeight as string | undefined;
+  const attrs = node.attrs ?? {};
+  const align = attrs.textAlign as keyof typeof ALIGNMENTS | undefined;
+  const lineHeight = attrs.lineHeight as string | undefined;
+  const shade = attrs.shade && cssColorToHex(attrs.shade);
+  // A line height in points is Word's "exactly", a plain number is a multiple of the line.
+  const line = !lineHeight
+    ? {}
+    : lineHeight.endsWith("pt")
+      ? { line: Math.round(parseFloat(lineHeight) * 20), lineRule: LineRuleType.EXACT }
+      : { line: cssLineHeightToWordLine(lineHeight) };
+  const spacing = {
+    ...line,
+    ...(typeof attrs.spaceBefore === "number" ? { before: Math.round(attrs.spaceBefore * 20) } : {}),
+    ...(typeof attrs.spaceAfter === "number" ? { after: Math.round(attrs.spaceAfter * 20) } : {}),
+  };
+  const first = Number(attrs.indentFirst) || 0;
+  const indent = {
+    ...(attrs.indentLeft ? { left: pxToTwips(attrs.indentLeft) } : {}),
+    ...(attrs.indentRight ? { right: pxToTwips(attrs.indentRight) } : {}),
+    ...(first > 0 ? { firstLine: pxToTwips(first) } : first < 0 ? { hanging: pxToTwips(-first) } : {}),
+  };
   return {
     ...(align && ALIGNMENTS[align] ? { alignment: ALIGNMENTS[align] } : {}),
-    ...(lineHeight ? { spacing: { line: cssLineHeightToWordLine(lineHeight) } } : {}),
+    ...(Object.keys(spacing).length ? { spacing } : {}),
+    ...(Object.keys(indent).length ? { indent } : {}),
+    ...(shade ? { shading: { type: ShadingType.CLEAR, fill: shade, color: "auto" } } : {}),
   };
 }
 
 function list(node: JSONContent, context: Context, level: number): Block[] {
   const position: ListPosition = {
-    reference: node.type !== "orderedList" ? BULLETS : orderedReference(node.attrs?.type),
+    reference: node.type !== "orderedList" ? BULLETS : orderedReference(node, context),
     level: Math.min(level, 8),
     instance: context.nextListInstance++,
   };
@@ -221,8 +302,14 @@ function list(node: JSONContent, context: Context, level: number): Block[] {
   });
 }
 
-const orderedReference = (type: unknown) =>
-  typeof type === "string" && type in ORDERED_FORMATS ? `${NUMBERS}-${type}` : NUMBERS;
+// The numbering definition for this list's format and first number, made on first use.
+function orderedReference(node: JSONContent, context: Context): string {
+  const type = node.attrs?.type in ORDERED_FORMATS ? (node.attrs!.type as OrderedType) : undefined;
+  const start = Math.max(1, Number(node.attrs?.start) || 1);
+  const reference = [NUMBERS, type, start > 1 ? `from${start}` : undefined].filter(Boolean).join("-");
+  if (!context.listConfigs.has(reference)) context.listConfigs.set(reference, listLevels(reference, type, start));
+  return reference;
+}
 
 function table(node: JSONContent, context: Context): Table {
   // The paginated table may wrap rows in row groups: the file only needs the rows.
@@ -273,14 +360,85 @@ function inlines(nodes: JSONContent[] | undefined, context: Context): ParagraphC
     const marks = node.marks ?? [];
     const link = marks.find((mark) => mark.type === "link")?.attrs?.href as string | undefined;
     const children = inline(node, context);
-    return link && children.length > 0 ? [new ExternalHyperlink({ link, children })] : children;
+    return [
+      ...(context.comments.starts.get(node) ?? []).map((id) => new CommentRangeStart(id)),
+      ...(link && children.length > 0 ? [new ExternalHyperlink({ link, children })] : children),
+      ...(context.comments.ends.get(node) ?? []).flatMap((id) => [new CommentRangeEnd(id), new TextRun({ children: [new CommentReference(id)] })]),
+    ];
   });
+}
+
+interface CommentRanges {
+  list: ICommentOptions[];
+  // The comments (by their number in the file) that start before and end after a text node.
+  starts: Map<JSONContent, number[]>;
+  ends: Map<JSONContent, number[]>;
+}
+
+// A comment covers everything from the first to the last text that carries its mark, also
+// across paragraphs. Found up front, because the range end is not known while walking.
+function commentRanges(content: JSONContent): CommentRanges {
+  const found = new Map<string, { first: JSONContent; last: JSONContent; attrs: Record<string, string> }>();
+  const visit = (node: JSONContent) => {
+    for (const mark of node.marks ?? []) {
+      if (mark.type !== "comment") continue;
+      const id = String(mark.attrs?.id);
+      const known = found.get(id);
+      if (known) known.last = node;
+      else found.set(id, { first: node, last: node, attrs: mark.attrs ?? {} });
+    }
+    node.content?.forEach(visit);
+  };
+  visit(content);
+
+  const ranges: CommentRanges = { list: [], starts: new Map(), ends: new Map() };
+  const add = (map: Map<JSONContent, number[]>, node: JSONContent, id: number) => map.set(node, [...(map.get(node) ?? []), id]);
+  // Comments keep their number from the file. Should one not be a number, all are counted anew.
+  const numbered = [...found.keys()].every((key) => /^\d+$/.test(key));
+  [...found].forEach(([key, { first, last, attrs }], index) => {
+    const id = numbered ? Number(key) : index;
+    const date = new Date(attrs.date ?? "");
+    ranges.list.push({ id, author: attrs.author, date: Number.isNaN(date.getTime()) ? new Date() : date, children: textParagraphs(attrs.text ?? "") });
+    add(ranges.starts, first, id);
+    add(ranges.ends, last, id);
+  });
+  return ranges;
 }
 
 const textParagraphs = (text: string) => text.split("\n").map((line) => new Paragraph({ children: [new TextRun(line)] }));
 
-function inline(node: JSONContent, context: Context): (TextRun | ImageRun)[] {
+// A kept Word object goes back as the XML it was read as. Its relationship ids (k0, k1...)
+// get a prefix that makes them unique in the file.
+function keptObject(node: JSONContent, context: Context): ParagraphChild[] {
+  const { xml = "", relations = [], parts = [] } = (node.attrs ?? {}) as { xml?: string; relations?: KeptRelation[]; parts?: KeptPart[] };
+  const prefix = `rIdKept${context.kept.objects++}x`;
+  const known = new Set(relations.map((relation) => relation.id));
+  let complete = xml !== "";
+  const renamed = xml.replace(/(\sr:\w+=")(k\d+)"/g, (_, name: string, id: string) => {
+    complete &&= known.has(id);
+    return `${name}${prefix}${id}"`;
+  });
+  // An object that lost a file it points to would make Word refuse the whole document.
+  if (!complete) return [];
+  context.kept.relations.push(...relations.map((relation) => ({ ...relation, id: prefix + relation.id })));
+  for (const part of parts) context.kept.parts.set(part.path, part);
+  return rawXml(`<w:r>${renamed}</w:r>`);
+}
+
+// XML that goes into the file as it is. Broken XML is left out: one bad equation must not
+// stop the document from being saved.
+function rawXml(xml: string): ParagraphChild[] {
+  try {
+    return [ImportedXmlComponent.fromXmlString(xml) as unknown as ParagraphChild];
+  } catch {
+    return [];
+  }
+}
+
+function inline(node: JSONContent, context: Context): ParagraphChild[] {
   if (node.type === "hardBreak") return [new TextRun({ break: 1 })];
+  if (node.type === "math") return node.attrs?.omml ? rawXml(node.attrs.omml) : [];
+  if (node.type === "wordObject") return keptObject(node, context);
   if (node.type === "note") {
     const isEndnote = node.attrs?.kind === "endnote";
     const notes = isEndnote ? context.endnotes : context.footnotes;
@@ -303,7 +461,12 @@ function inline(node: JSONContent, context: Context): (TextRun | ImageRun)[] {
   // Tabs are their own element in DOCX, not a character.
   const parts = node.text.split("\t");
   const children = parts.flatMap((part, index) => [...(index > 0 ? [new Tab()] : []), ...(part ? [part] : [])]);
-  return [new TextRun({ ...runProps(node.marks ?? []), children })];
+  const props = runProps(node.marks ?? []);
+
+  const change = node.marks?.find((mark) => mark.type === "insertion" || mark.type === "deletion");
+  if (!change) return [new TextRun({ ...props, children })];
+  const who = { id: context.nextChange++, author: change.attrs?.author ?? "", date: change.attrs?.date || new Date().toISOString() };
+  return [change.type === "insertion" ? new InsertedTextRun({ ...props, children, ...who }) : new DeletedTextRun({ ...props, text: node.text, ...who })];
 }
 
 function runProps(marks: NonNullable<JSONContent["marks"]>): IRunOptions {
@@ -344,6 +507,8 @@ function runProps(marks: NonNullable<JSONContent["marks"]>): IRunOptions {
         if (background) props.shading = { type: ShadingType.CLEAR, fill: background, color: "auto" };
         if (size) props.size = size;
         if (font) props.font = font;
+        if (attrs.caps === "all") props.allCaps = true;
+        if (attrs.caps === "small") props.smallCaps = true;
         break;
       }
     }
@@ -377,22 +542,22 @@ function fields(text: string) {
 // ---------------------------------------------------------------- styles and numbering
 
 function documentStyles() {
-  const heading = (size: number, before: number) => ({
-    run: { size, bold: true, color: "222325", font: DEFAULT_FONT },
-    paragraph: { spacing: { before, after: 120 } },
-  });
+  const heading = (level: number) => {
+    const { size, before, after } = HEADING_LOOK[level - 1]!;
+    return { run: { size, bold: true, color: "222325", font: DEFAULT_FONT }, paragraph: { spacing: { before: before * 20, after: after * 20 } } };
+  };
   return {
     default: {
       document: {
         run: { font: DEFAULT_FONT, size: 24, color: "222325" },
-        paragraph: { spacing: { after: 160, line: 276 } },
+        paragraph: { spacing: { after: 160, line: BASE_LINE } },
       },
-      heading1: heading(36, 360),
-      heading2: heading(30, 320),
-      heading3: heading(26, 280),
-      heading4: heading(24, 240),
-      heading5: heading(22, 240),
-      heading6: heading(20, 240),
+      heading1: heading(1),
+      heading2: heading(2),
+      heading3: heading(3),
+      heading4: heading(4),
+      heading5: heading(5),
+      heading6: heading(6),
       hyperlink: { run: { color: "2563EB", underline: {} } },
     },
     characterStyles: [
@@ -430,7 +595,7 @@ function documentStyles() {
 }
 
 // Without `type` the number format changes with depth (1. a. i.), like the editor's CSS.
-function listLevels(reference: string, type?: OrderedType) {
+function listLevels(reference: string, type?: OrderedType, start = 1) {
   const formats = type
     ? [ORDERED_FORMATS[type]]
     : [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN];
@@ -441,6 +606,8 @@ function listLevels(reference: string, type?: OrderedType) {
       level,
       format: reference === BULLETS ? LevelFormat.BULLET : formats[level % formats.length]!,
       text: reference === BULLETS ? bullets[level % 3]! : `%${level + 1}.`,
+      // A list is written at one level of its definition, so every level may carry the start.
+      start,
       alignment: AlignmentType.LEFT,
       style: { paragraph: { indent: { left: LIST_INDENT * (level + 1), hanging: 360 } } },
     })),

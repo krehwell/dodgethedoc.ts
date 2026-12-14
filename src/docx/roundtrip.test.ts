@@ -20,6 +20,9 @@ const cell = (type: string, value: string, attrs = {}): JSONContent => ({
   content: [paragraph({}, text(value))],
 });
 
+const COMMENT = { type: "comment", attrs: { id: "0", author: "Ana", date: "2026-01-02T03:04:05.000Z", text: "Check this\nplease" } };
+const SECOND_COMMENT = { type: "comment", attrs: { id: "1", author: "Ben", date: "2026-02-02T03:04:05.000Z", text: "Agreed" } };
+
 const DOCUMENT: JSONContent = {
   type: "doc",
   content: [
@@ -41,6 +44,17 @@ const DOCUMENT: JSONContent = {
       { type: "hardBreak" },
       text("after\tthe tab"),
     ),
+    paragraph(
+      { indentLeft: 48, indentRight: 24, indentFirst: -24, spaceBefore: 12, spaceAfter: 0, shade: "#fef08a", lineHeight: "14pt" },
+      text("SMALL", { type: "textStyle", attrs: { caps: "small" } }),
+      text("added", { type: "insertion", attrs: { author: "Ana", date: "2026-01-02T03:04:05Z" } }),
+      text("removed", { type: "deletion", attrs: { author: "Ben", date: "2026-01-03T03:04:05Z" } }, { type: "bold" }),
+      text("noted ", COMMENT),
+      text("twice", COMMENT, SECOND_COMMENT, { type: "italic" }),
+      { type: "math", attrs: { omml: "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>" } },
+    ),
+    // The second comment ends in the next paragraph.
+    paragraph({ indentFirst: 32 }, text("still noted", SECOND_COMMENT), text(" and plain")),
     { type: "blockquote", content: [paragraph({}, text("quoted")), paragraph({}, text("twice"))] },
     { type: "codeBlock", content: [text("const a = 1;\nconst b = 2;")] },
     { type: "horizontalRule" },
@@ -52,6 +66,7 @@ const DOCUMENT: JSONContent = {
         item(paragraph({}, text("two"))),
       ],
     },
+    { type: "orderedList", attrs: { type: "a", start: 4 }, content: [item(paragraph({}, text("fourth")))] },
     { type: "bulletList", content: [item(paragraph({}, text("bullet")), { type: "bulletList", content: [item(paragraph({}, text("sub")))] })] },
     { type: "pageBreak" },
     {
