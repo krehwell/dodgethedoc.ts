@@ -602,6 +602,8 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
 
 // A table narrower than the text column, and the side it stands on.
 function tableWidth(properties: Element | undefined, gridTotal: number, pkg: Package): { width?: number; align?: string } {
+  // shortcut: a table inside a cell fills the cell (its width is not known here).
+  if (pkg.tableDepth > 1) return {};
   const preferred = child(properties, "tblW");
   const amount = parseFloat(attr(preferred, "w") ?? "") || 0;
   const column = pkg.column.width * TWIPS_PER_PX;

@@ -8,11 +8,18 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 // is put on with a decoration.
 export const CELL_SIDES = { t: "top", r: "right", b: "bottom", l: "left" } as const;
 
+// True for a "#rrggbb" color that dark text reads well on.
+function isLight(color: string): boolean {
+  const [red = 0, green = 0, blue = 0] = (color.match(/^#(..)(..)(..)$/) ?? []).slice(1).map((part) => parseInt(part, 16));
+  return 0.299 * red + 0.587 * green + 0.114 * blue > 150;
+}
+
 function cellLook(attrs: Record<string, unknown>): { style?: string; class?: string } {
   const sides = [...String(attrs.noLines ?? "")].filter((side) => side in CELL_SIDES);
   const classes = [...sides.map((side) => `cell--no-${side}`), ...(attrs.valign ? [`cell--${attrs.valign}`] : [])];
   return {
-    ...(attrs.background ? { style: `background-color: ${attrs.background}` } : {}),
+    // On a light fill the text is dark, also on the dark page.
+    ...(attrs.background ? { style: `background-color: ${attrs.background}${isLight(String(attrs.background)) ? "; color: #222325" : ""}` } : {}),
     ...(classes.length ? { class: classes.join(" ") } : {}),
   };
 }
