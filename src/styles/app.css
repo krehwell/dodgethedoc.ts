@@ -902,6 +902,28 @@ textarea:focus-visible,
   transform: translate(-50%, -50%);
 }
 
+/* The column and the row the grips stand for, drawn on the table's top and left edge. */
+.th-mark {
+  position: absolute;
+  z-index: 4;
+  border-radius: 1px;
+  background: var(--accent);
+  opacity: 0.55;
+  pointer-events: none;
+  transition: left 0.12s, top 0.12s, width 0.12s, height 0.12s;
+}
+
+.th {
+  transition: left 0.12s, top 0.12s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .th,
+  .th-mark {
+    transition: none;
+  }
+}
+
 .th > .tb-menu > .tb-button {
   min-width: 0;
   height: 14px;
