@@ -1,10 +1,12 @@
 import type { JSONContent } from "@tiptap/core";
 import JSZip from "jszip";
-import { DEFAULT_PAGE_SETUP, type Edge, type PageSetup, closestPageSize } from "../editor/pageSetup";
+import { DEFAULT_PAGE_SETUP, type Edge, type PageSetup, pageSizeOf } from "../editor/pageSetup";
 import type { KeptPart, KeptRelation, WordObjectKind } from "../editor/WordObject";
 import { chartSvg, shapeSvg } from "./drawings";
-import { BASE_LINE, HEADER_FILL, HEADING_LOOK, STYLE_CODE, STYLE_INLINE_CODE, STYLE_QUOTE, STYLE_RULE } from "./exportDocx";
-import { DEFAULT_FONT, EMU_PER_PX, halfPointsToCss, twipsToPx, wordLineToCss } from "./units";
+import { BASE_LINE, HEADER_FILL, HEADING_LOOK, STYLE_CODE, STYLE_HEADING_NUMBER, STYLE_INLINE_CODE, STYLE_QUOTE, STYLE_RULE } from "./exportDocx";
+import { BORDER_SIDES, type ParagraphBorder, type ParagraphBorders } from "../editor/ParagraphFormat";
+import type { TabStop } from "../editor/TabStops";
+import { DEFAULT_FONT, EMU_PER_PX, WORD_SINGLE_LINE, halfPointsToCss, twipsToPx, wordLineToCss } from "./units";
 import { TEXT_BOX_BORDER, TEXT_BOX_WIDTH } from "../editor/TextBox";
 import { ancestor, attr, child, children, descendants, hasAncestor, outerXml, parseXml, tag, toggle, val } from "./xml";
 
@@ -63,6 +65,10 @@ interface Package {
   listTypes: Map<string, Map<number, string | null>>;
   // numId -> level -> the number the level starts at
   listStarts: Map<string, Map<number, number>>;
+  // numId -> level -> how the level writes its number: the pattern ("%1.%2") and the number format.
+  listLabels: Map<string, Map<number, { text: string; format: string }>>;
+  // numId -> the last number given out at each level of numbered headings.
+  headingCounters: Map<string, number[]>;
   // "numId:level" -> the last number given out, so a list that goes on after other text continues.
   listCounters: Map<string, number>;
   footnotes: Map<string, string>;
@@ -139,6 +145,7 @@ export async function importDocx(data: ArrayBuffer): Promise<ImportedDocument> {
     theme: await readTheme(zip),
     ...(await readNumbering(zip)),
     listCounters: new Map(),
+    headingCounters: new Map(),
     footnotes: await readNotes(zip, "word/footnotes.xml", "footnote"),
     endnotes: await readNotes(zip, "word/endnotes.xml", "endnote"),
     comments,
@@ -211,7 +218,18 @@ function parseParagraph(element: Element, pkg: Package): Parsed[] {
   // Quote, code and rule are the editor's own blocks: their look is not read from the style.
   const styled = style.kind ? [] : [...pkg.defaults.paragraph, ...style.paragraph];
   const attrs = paragraphFormat([...styled, ...(properties ? [properties] : [])], style.heading, !!list);
+  if (style.kind && !child(properties, "spacing")) {
+    delete attrs.lineHeight;
+    delete attrs.spaceBefore;
+    delete attrs.spaceAfter;
+  }
   pkg.paragraph = { run: style.kind ? [] : [...pkg.defaults.run, ...style.run], heading: style.heading };
+  if (style.heading) {
+    // A number this editor wrote as text, or one Word counts.
+    const written = children(element, "r").find((run) => val(child(child(run, "rPr"), "rStyle")) === STYLE_HEADING_NUMBER);
+    const number = written ? (written.textContent ?? "").trim() : numId && numId !== "0" ? headingNumber(numId, level, pkg) : "";
+    if (number) attrs.number = number;
+  }
 
   const result: Parsed[] = [];
   if (toggle(properties, "pageBreakBefore")) result.push({ node: { type: "pageBreak" } });
@@ -244,9 +262,10 @@ function parseParagraph(element: Element, pkg: Package): Parsed[] {
       const text = content.map((node) => node.text ?? (node.type === "hardBreak" ? "\n" : "")).join("");
       result.push({ node: { type: "codeBlock", content: text ? [{ type: "text", text }] : [] }, kind: "code" });
     } else {
+      const markSize = lineSize(content, properties, pkg);
       const node: JSONContent = style.heading
-        ? { type: "heading", attrs: { ...attrs, level: style.heading } }
-        : { type: "paragraph", attrs };
+        ? { type: "heading", attrs: { ...attrs, ...markSize, level: style.heading } }
+        : { type: "paragraph", attrs: { ...attrs, ...markSize } };
       if (content.length) node.content = content;
       result.push({ node, list, kind: style.kind === "quote" ? "quote" : undefined });
     }
@@ -257,6 +276,56 @@ function parseParagraph(element: Element, pkg: Package): Parsed[] {
     result.push({ node: { type: "textBox", attrs: textBoxLook(box), content: inside.length ? inside : [{ type: "paragraph" }] } });
   }
   return result;
+}
+
+const ROMAN: [number, string][] = [[1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]];
+
+// A count in one of Word's number formats.
+function formatNumber(value: number, format: string): string {
+  const letters = () => String.fromCharCode(65 + ((value - 1) % 26)).repeat(Math.ceil(value / 26));
+  const roman = () => ROMAN.reduce((text, [amount, sign]) => { while (value >= amount) { text += sign; value -= amount; } return text; }, "");
+  switch (format) {
+    case "upperLetter": return letters();
+    case "lowerLetter": return letters().toLowerCase();
+    case "upperRoman": return roman();
+    case "lowerRoman": return roman().toLowerCase();
+    case "decimalZero": return String(value).padStart(2, "0");
+    case "none": case "bullet": return "";
+    default: return String(value);
+  }
+}
+
+// Counts a numbered heading and gives the number Word shows in front of it ("CHAPTER 2", "2.1").
+function headingNumber(numId: string, level: number, pkg: Package): string {
+  const labels = pkg.listLabels.get(numId);
+  const starts = pkg.listStarts.get(numId);
+  const counters = pkg.headingCounters.get(numId) ?? [];
+  pkg.headingCounters.set(numId, counters);
+  counters[level] = (counters[level] ?? (starts?.get(level) ?? 1) - 1) + 1;
+  counters.length = level + 1; // the levels below start again
+  const label = labels?.get(level);
+  if (!label) return "";
+  // A level above that was never counted shows its first number.
+  return label.text.replace(/%(\d)/g, (_, digit) => {
+    const at = Number(digit) - 1;
+    return formatNumber(counters[at] ?? starts?.get(at) ?? 1, labels!.get(at)?.format ?? "decimal");
+  }).trim();
+}
+
+// The text size the lines of a paragraph are made for: its smallest text (bigger text makes
+// its own line taller), or the size of the paragraph mark when there is no text.
+// The font is that of the first text: bullets, numbers and heading numbers are written in it.
+function lineSize(content: JSONContent[], properties: Element | undefined, pkg: Package): { markSize?: number; markFont?: string } {
+  const { heading } = pkg.paragraph;
+  const base = (heading ? HEADING_LOOK[heading - 1]!.size : 24) / 2;
+  const styleOf = (marks: Mark[] | undefined) => marks?.find((mark) => mark.type === "textStyle")?.attrs ?? {};
+  const texts = content.filter((node) => node.type === "text");
+  const mark = child(properties, "rPr");
+  const empty = readRun([...pkg.paragraph.run, ...(mark ? [mark] : [])], pkg, false).style;
+  const size = texts.length ? Math.min(...texts.map((node) => parseFloat(styleOf(node.marks).fontSize ?? "") || base)) : parseFloat(empty.fontSize ?? "") || base;
+  const font: string | undefined = texts.length ? styleOf(texts[0]!.marks).fontFamily : empty.fontFamily;
+  const plain = !font || [DEFAULT_FONT.toLowerCase(), "carlito"].includes(font.toLowerCase());
+  return { ...(size === base ? {} : { markSize: size }), ...(plain ? {} : { markFont: font }) };
 }
 
 const hexColor = (color: string | undefined) => (color && /^#?[0-9a-f]{6}$/i.test(color) ? `#${color.replace("#", "").toLowerCase()}` : undefined);
@@ -304,17 +373,19 @@ function paragraphFormat(sources: Element[], heading: number | undefined, inList
   const align = ALIGNMENTS[resolve(sources, (item) => val(child(item, "jc"))) ?? ""];
   if (align) attrs.textAlign = align;
 
+  // What a file does not say is Word's own default: single lines, no space before or after.
   const spacing = (name: string) => resolve(sources, (item) => attr(child(item, "spacing"), name));
-  const line = Number(spacing("line"));
   const rule = spacing("lineRule") ?? "auto";
-  if (line && rule === "auto" && line !== BASE_LINE) attrs.lineHeight = wordLineToCss(line);
-  else if (line && rule === "exact") attrs.lineHeight = `${line / 20}pt`;
+  const line = Number(spacing("line")) || WORD_SINGLE_LINE;
+  if (rule === "exact") attrs.lineHeight = `${line / 20}pt`;
+  // "At least" grows with the text: single lines are the closest the editor has.
+  else if ((rule === "auto" ? line : WORD_SINGLE_LINE) !== BASE_LINE) attrs.lineHeight = wordLineToCss(rule === "auto" ? line : WORD_SINGLE_LINE);
 
   const look = heading ? HEADING_LOOK[heading - 1]! : { before: 0, after: 8 };
-  const before = spacing("before");
-  const after = spacing("after");
-  if (before !== undefined && Number(before) / 20 !== look.before) attrs.spaceBefore = Number(before) / 20;
-  if (after !== undefined && Number(after) / 20 !== look.after) attrs.spaceAfter = Number(after) / 20;
+  const before = Number(spacing("before") ?? 0) / 20;
+  const after = Number(spacing("after") ?? 0) / 20;
+  if (before !== look.before) attrs.spaceBefore = before;
+  if (after !== look.after) attrs.spaceAfter = after;
 
   // The indent of a list item belongs to its list level.
   if (!inList) {
@@ -329,6 +400,34 @@ function paragraphFormat(sources: Element[], heading: number | undefined, inList
 
   const fill = resolve(sources, (item) => attr(child(item, "shd"), "fill"));
   if (fill && fill !== "auto") attrs.shade = `#${fill.toLowerCase()}`;
+
+  const borders: ParagraphBorders = {};
+  for (const side of BORDER_SIDES) {
+    const border = resolve(sources, (item) => child(child(item, "pBdr"), side));
+    const style = val(border) ?? "none";
+    if (!border || style === "none" || style === "nil") continue;
+    borders[side] = {
+      // Word counts border widths in eighths of a point.
+      width: (Number(attr(border, "sz")) || 4) / 8,
+      color: hexColor(attr(border, "color")) ?? "#000000",
+      style: BORDER_STYLES[style] ?? "solid",
+      space: Number(attr(border, "space")) || 0,
+    };
+  }
+  if (Object.keys(borders).length) attrs.borders = borders;
+
+  // Each source adds stops to those before it, or clears one of them.
+  const stops = new Map<number, TabStop>();
+  for (const tab of sources.flatMap((item) => { const tabs = child(item, "tabs"); return tabs ? children(tabs, "tab") : []; })) {
+    const pos = twipsToPx(Number(attr(tab, "pos")));
+    const kind = val(tab) ?? "left";
+    if (kind === "clear") stops.delete(pos);
+    else if (kind !== "bar") {
+      const leader = TAB_LEADERS[attr(tab, "leader") ?? ""];
+      stops.set(pos, { pos, align: kind === "center" ? "center" : ["right", "end", "decimal"].includes(kind) ? "right" : "left", ...(leader ? { leader } : {}) });
+    }
+  }
+  if (stops.size) attrs.tabs = [...stops.values()].sort((a, b) => a.pos - b.pos);
   return attrs;
 }
 
@@ -448,7 +547,8 @@ function group(parsed: Parsed[], pkg: Package): JSONContent[] {
       }
       // List items hold plain paragraphs: a heading inside a list keeps its text only.
       const paragraph = { ...item.node, type: "paragraph", attrs: { ...item.node.attrs, level: undefined } };
-      current.node.content!.push({ type: "listItem", content: [paragraph] });
+      const { markSize, markFont } = (item.node.attrs ?? {}) as { markSize?: number; markFont?: string };
+      current.node.content!.push({ type: "listItem", ...(markSize || markFont ? { attrs: { markSize, markFont } } : {}), content: [paragraph] });
       const first = pkg.listStarts.get(item.list.numId)?.get(item.list.level) ?? 1;
       pkg.listCounters.set(counter(item.list), (pkg.listCounters.get(counter(item.list)) ?? first - 1) + 1);
       // A new item starts the numbering of the levels below it again.
@@ -630,6 +730,13 @@ function hyperlinkField(instruction: string): Mark | undefined {
   return href ? { type: "link", attrs: { href } } : undefined;
 }
 
+const TAB_LEADERS: Record<string, TabStop["leader"]> = { dot: "dot", middleDot: "dot", hyphen: "hyphen", underscore: "underscore", heavy: "underscore" };
+
+// Word's line kinds as the ones CSS can draw.
+const BORDER_STYLES: Record<string, ParagraphBorder["style"]> = {
+  double: "double", dotted: "dotted", dashed: "dashed", dashSmallGap: "dashed", dotDash: "dashed", dotDotDash: "dashed",
+};
+
 const TOGGLES = ["bold", "italic", "underline", "strike", "superscript", "subscript"];
 
 // The formatting a list of <w:rPr> gives, later ones on top of earlier ones.
@@ -677,6 +784,7 @@ function runMarks(run: Element, pkg: Package, isLink: boolean): Mark[] | undefin
   const styleId = val(child(direct, "rStyle")) ?? "";
   // Inline code allows no other formatting next to it.
   if (styleId === STYLE_INLINE_CODE) return [{ type: "code" }];
+  if (styleId === STYLE_HEADING_NUMBER) return undefined; // read with its heading
 
   // What the styles give (document defaults, paragraph style, character style), then the
   // run's own formatting on top.
@@ -974,23 +1082,26 @@ const noteText = (note: Element) =>
     .join("\n")
     .trim();
 
-async function readNumbering(zip: JSZip): Promise<Pick<Package, "listTypes" | "listStarts">> {
+async function readNumbering(zip: JSZip): Promise<Pick<Package, "listTypes" | "listStarts" | "listLabels">> {
   const listTypes: Package["listTypes"] = new Map();
   const listStarts: Package["listStarts"] = new Map();
+  const listLabels: Package["listLabels"] = new Map();
   const xml = await zip.file("word/numbering.xml")?.async("text");
-  if (!xml) return { listTypes, listStarts };
+  if (!xml) return { listTypes, listStarts, listLabels };
   const root = parseXml(xml);
 
-  const abstracts = new Map<string, { types: Map<number, string | null>; starts: Map<number, number> }>();
+  const abstracts = new Map<string, { types: Map<number, string | null>; starts: Map<number, number>; labels: Map<number, { text: string; format: string }> }>();
   for (const abstract of descendants(root, "abstractNum")) {
     const types = new Map<number, string | null>();
     const starts = new Map<number, number>();
+    const labels = new Map<number, { text: string; format: string }>();
     for (const level of children(abstract, "lvl")) {
       const format = val(child(level, "numFmt")) ?? "decimal";
       types.set(Number(attr(level, "ilvl")), format in LIST_TYPES ? LIST_TYPES[format]! : "1");
       starts.set(Number(attr(level, "ilvl")), Number(val(child(level, "start")) ?? 1));
+      labels.set(Number(attr(level, "ilvl")), { text: val(child(level, "lvlText")) ?? "", format });
     }
-    abstracts.set(attr(abstract, "abstractNumId") ?? "", { types, starts });
+    abstracts.set(attr(abstract, "abstractNumId") ?? "", { types, starts, labels });
   }
   for (const num of descendants(root, "num")) {
     const abstract = abstracts.get(val(child(num, "abstractNumId")) ?? "");
@@ -1004,8 +1115,9 @@ async function readNumbering(zip: JSZip): Promise<Pick<Package, "listTypes" | "l
     }
     listTypes.set(id, abstract.types);
     listStarts.set(id, starts);
+    listLabels.set(id, abstract.labels);
   }
-  return { listTypes, listStarts };
+  return { listTypes, listStarts, listLabels };
 }
 
 // ---------------------------------------------------------------- page setup
@@ -1018,14 +1130,14 @@ async function readPageSetup(body: Element, pkg: Package): Promise<PageSetup> {
   if (sections.length > 1) found(pkg, "changed", "Sections, the page setup of the last one is used for every page");
   if (sections.some((item) => Number(attr(child(item, "cols"), "num")) > 1)) found(pkg, "changed", "Text in columns, shown as one column");
   if (sections.some((item) => child(item, "titlePg"))) found(pkg, "changed", "A different first page header, one header is used for every page");
-  const setup = { ...DEFAULT_PAGE_SETUP };
+  const setup: PageSetup = { ...DEFAULT_PAGE_SETUP };
 
   const size = child(section, "pgSz");
   const width = twipsToPx(Number(attr(size, "w")));
   const height = twipsToPx(Number(attr(size, "h")));
   if (width && height) {
     setup.landscape = width > height;
-    setup.size = closestPageSize(Math.min(width, height), Math.max(width, height));
+    Object.assign(setup, pageSizeOf(Math.min(width, height), Math.max(width, height)));
   }
 
   const margin = child(section, "pgMar");

@@ -9,6 +9,8 @@ interface Props {
   onPageSetup: (setup: PageSetup) => void;
 }
 
+const cm = (px: number) => ((px / 96) * 2.54).toFixed(1);
+
 export function DocumentPanel({ pageSetup, onPageSetup }: Props) {
   const set = (patch: Partial<PageSetup>) => onPageSetup({ ...pageSetup, ...patch });
 
@@ -17,7 +19,8 @@ export function DocumentPanel({ pageSetup, onPageSetup }: Props) {
       <h3>Page</h3>
       <label className="field">
         <span>Size</span>
-        <select value={pageSetup.size} onChange={(event) => set({ size: event.target.value as PageSizeName })}>
+        <select value={pageSetup.custom ? "" : pageSetup.size} onChange={(event) => set({ size: event.target.value as PageSizeName, custom: undefined })}>
+          {pageSetup.custom && <option value="">From the file ({cm(pageSetup.custom.width)} × {cm(pageSetup.custom.height)} cm)</option>}
           {Object.keys(PAGE_SIZES).map((size) => (
             <option key={size}>{size}</option>
           ))}

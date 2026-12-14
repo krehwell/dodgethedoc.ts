@@ -3,6 +3,7 @@ import JSZip from "jszip";
 import {
   AlignmentType,
   BorderStyle,
+  LeaderType,
   CommentRangeEnd,
   CommentRangeStart,
   CommentReference,
@@ -46,6 +47,8 @@ import {
   createVmlShape,
 } from "docx";
 import { type Edge, type PageSetup, pageDimensions } from "../editor/pageSetup";
+import { BORDER_SIDES, type ParagraphBorders } from "../editor/ParagraphFormat";
+import type { TabStop } from "../editor/TabStops";
 import { TEXT_BOX_WIDTH } from "../editor/TextBox";
 import type { KeptPart, KeptRelation } from "../editor/WordObject";
 import {
@@ -62,6 +65,8 @@ export const STYLE_QUOTE = "Quote";
 export const STYLE_CODE = "Code";
 export const STYLE_RULE = "HorizontalRule";
 export const STYLE_INLINE_CODE = "InlineCode";
+// The number in front of a numbered heading, written as text.
+export const STYLE_HEADING_NUMBER = "HeadingNumber";
 
 // The look the editor gives a paragraph that sets nothing, as the file stores it. The reader
 // leaves out what equals it. Line spacing is in 240ths of a line, sizes in half-points,
@@ -234,14 +239,14 @@ function blocks(nodes: JSONContent[], context: Context, extra: IParagraphOptions
 function block(node: JSONContent, context: Context, extra: IParagraphOptions): Block[] {
   switch (node.type) {
     case "paragraph":
-      return [new Paragraph({ ...paragraphProps(node), ...extra, children: inlines(node.content, context) })];
+      return [new Paragraph({ ...paragraphProps(node), ...extra, children: inlines(sized(node), context) })];
     case "heading":
       return [
         new Paragraph({
           ...paragraphProps(node),
           ...extra,
           heading: HEADINGS[(node.attrs?.level ?? 1) - 1],
-          children: inlines(node.content, context),
+          children: [...(node.attrs?.number ? [new TextRun({ text: `${node.attrs.number} `, style: STYLE_HEADING_NUMBER })] : []), ...inlines(sized(node), context)],
         }),
       ];
     case "bulletList":
@@ -267,6 +272,23 @@ function block(node: JSONContent, context: Context, extra: IParagraphOptions): B
   }
 }
 
+// The text of a paragraph, each piece with a size: text without one has the size of the paragraph.
+function sized(node: JSONContent): JSONContent[] | undefined {
+  const size = node.attrs?.markSize;
+  if (!size) return node.content;
+  return node.content?.map((item) => {
+    if (item.type !== "text") return item;
+    const marks = item.marks ?? [];
+    const style = marks.find((mark) => mark.type === "textStyle");
+    if (style?.attrs?.fontSize) return item;
+    return { ...item, marks: [...marks.filter((mark) => mark !== style), { type: "textStyle", attrs: { ...style?.attrs, fontSize: `${size}pt` } }] };
+  });
+}
+
+const TAB_ALIGNS = { left: TabStopType.LEFT, center: TabStopType.CENTER, right: TabStopType.RIGHT } as const;
+const TAB_LEADERS = { dot: LeaderType.DOT, hyphen: LeaderType.HYPHEN, underscore: LeaderType.UNDERSCORE } as const;
+const BORDER_STYLES = { solid: BorderStyle.SINGLE, double: BorderStyle.DOUBLE, dotted: BorderStyle.DOTTED, dashed: BorderStyle.DASHED } as const;
+
 function paragraphProps(node: JSONContent): IParagraphOptions {
   const attrs = node.attrs ?? {};
   const align = attrs.textAlign as keyof typeof ALIGNMENTS | undefined;
@@ -289,7 +311,22 @@ function paragraphProps(node: JSONContent): IParagraphOptions {
     ...(attrs.indentRight ? { right: pxToTwips(attrs.indentRight) } : {}),
     ...(first > 0 ? { firstLine: pxToTwips(first) } : first < 0 ? { hanging: pxToTwips(-first) } : {}),
   };
+  const borders = attrs.borders as ParagraphBorders | undefined;
+  const border = Object.fromEntries(
+    BORDER_SIDES.flatMap((side) => {
+      const line = borders?.[side];
+      return line ? [[side, { style: BORDER_STYLES[line.style], size: Math.round(line.width * 8), color: cssColorToHex(line.color) ?? "000000", space: line.space }]] : [];
+    }),
+  );
+  const tabStops = ((attrs.tabs as TabStop[] | undefined) ?? []).map((stop) => ({
+    type: TAB_ALIGNS[stop.align],
+    position: pxToTwips(stop.pos),
+    ...(stop.leader ? { leader: TAB_LEADERS[stop.leader] } : {}),
+  }));
   return {
+    ...(tabStops.length ? { tabStops } : {}),
+    ...(attrs.markSize || attrs.markFont ? { run: { ...(attrs.markSize ? { size: Math.round(attrs.markSize * 2) } : {}), ...(attrs.markFont ? { font: attrs.markFont } : {}) } } : {}),
+    ...(Object.keys(border).length ? { border } : {}),
     ...(align && ALIGNMENTS[align] ? { alignment: ALIGNMENTS[align] } : {}),
     ...(Object.keys(spacing).length ? { spacing } : {}),
     ...(Object.keys(indent).length ? { indent } : {}),
@@ -645,6 +682,7 @@ function documentStyles() {
       hyperlink: { run: { color: "2563EB", underline: {} } },
     },
     characterStyles: [
+      { id: STYLE_HEADING_NUMBER, name: "Heading Number" },
       {
         id: STYLE_INLINE_CODE,
         name: "Inline Code",

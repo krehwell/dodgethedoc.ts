@@ -46,12 +46,56 @@
 
 .tiptap ul,
 .tiptap ol {
-  margin: 0 0 8pt;
+  margin: 0;
   padding-left: 36pt;
 }
 
 .tiptap li > p {
   margin-bottom: 0;
+}
+
+/* A tab that jumps to a stop of its paragraph (TabStops.ts sets how wide it is). Alone in a
+   box of its own, a tab character is exactly as wide as `tab-size`. */
+.tiptap .tab {
+  display: inline-block;
+  white-space: pre;
+  text-indent: 0;
+}
+
+/* Word does not stretch the words of a line that has a tab in it. */
+.tiptap :is(p, h1, h2, h3, h4, h5, h6)[style*="text-align: justify"]:has(.tab) {
+  text-align: left !important;
+}
+
+.tiptap .tab[data-leader] {
+  text-decoration: underline dotted;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0;
+}
+
+.tiptap .tab[data-leader="hyphen"] {
+  text-decoration-style: dashed;
+}
+
+.tiptap .tab[data-leader="underscore"] {
+  text-decoration-style: solid;
+  text-decoration-thickness: 1px;
+}
+
+.tiptap :is(h1, h2, h3, h4, h5, h6)[data-number]::before {
+  content: attr(data-number);
+  margin-right: 0.75em;
+}
+
+/* An entry of a table of contents jumps to its heading but looks like plain text, as in Word. */
+.tiptap a[href^="#_Toc"] {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* The space after a list is the space after its last paragraph, like in Word. */
+.tiptap :is(ul, ol):not(li > *) > li:last-child > p:last-child {
+  margin-bottom: 8pt;
 }
 
 .tiptap li > ul,

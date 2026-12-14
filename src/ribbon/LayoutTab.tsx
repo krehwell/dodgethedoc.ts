@@ -60,7 +60,7 @@ export function LayoutTab({ editor, pageSetup, onPageSetup, onCustom }: Props) {
         <ToolbarMenu label="Size" caption="Size" icon={<File size={ICON} />}>
           {(close) =>
             (Object.keys(PAGE_SIZES) as PageSizeName[]).map((size) => (
-              <MenuItem key={size} active={pageSetup.size === size} onClick={() => (close(), set({ size }))}>
+              <MenuItem key={size} active={!pageSetup.custom && pageSetup.size === size} onClick={() => (close(), set({ size, custom: undefined }))}>
                 <span className="tb-two-line">{size}<small>{cm(PAGE_SIZES[size].width)} × {cm(PAGE_SIZES[size].height)} cm</small></span>
               </MenuItem>
             ))

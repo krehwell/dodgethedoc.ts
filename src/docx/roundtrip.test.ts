@@ -27,6 +27,8 @@ const DOCUMENT: JSONContent = {
   type: "doc",
   content: [
     { type: "heading", attrs: { level: 1, textAlign: "center" }, content: [text("Title")] },
+    { type: "heading", attrs: { level: 2, number: "1.2" }, content: [text("Numbered")] },
+    paragraph({ tabs: [{ pos: 96, align: "left" }, { pos: 300, align: "center", leader: "hyphen" }, { pos: 600, align: "right", leader: "dot" }] }, text("1.1\tOverview\t7")),
     paragraph(
       { textAlign: "justify", lineHeight: "1.83" },
       text("plain "),
@@ -47,8 +49,11 @@ const DOCUMENT: JSONContent = {
       { type: "hardBreak" },
       text("after\tthe tab"),
     ),
+    // An empty line made for small text, and a line of small text.
+    { type: "paragraph", attrs: { markSize: 9, markFont: "Georgia" } },
+    paragraph({ markSize: 9, textAlign: "center" }, text("small", { type: "textStyle", attrs: { fontSize: "9pt" } })),
     paragraph(
-      { indentLeft: 48, indentRight: 24, indentFirst: -24, spaceBefore: 12, spaceAfter: 0, shade: "#fef08a", lineHeight: "14pt" },
+      { indentLeft: 48, indentRight: 24, indentFirst: -24, spaceBefore: 12, spaceAfter: 0, shade: "#fef08a", lineHeight: "14pt", borders: { bottom: { width: 0.5, color: "#000000", style: "solid", space: 1 }, left: { width: 1.5, color: "#1d4ed8", style: "double", space: 4 } } },
       text("SMALL", { type: "textStyle", attrs: { caps: "small" } }),
       text("added", { type: "insertion", attrs: { author: "Ana", date: "2026-01-02T03:04:05Z" } }),
       text("removed", { type: "deletion", attrs: { author: "Ben", date: "2026-01-03T03:04:05Z" } }, { type: "bold" }),

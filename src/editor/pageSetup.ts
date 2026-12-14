@@ -6,6 +6,8 @@ import type { JSONContent } from "@tiptap/core";
 
 export interface PageSetup {
   size: PageSizeName;
+  // Width and height (portrait) of a sheet that is none of the named sizes. Wins over `size`.
+  custom?: { width: number; height: number };
   landscape: boolean;
   marginTop: number;
   marginBottom: number;
@@ -49,8 +51,8 @@ export const DEFAULT_PAGE_SETUP: PageSetup = {
 };
 
 // Width and height of the sheet, turned when the page is landscape.
-export function pageDimensions(setup: Pick<PageSetup, "size" | "landscape">) {
-  const { width, height } = PAGE_SIZES[setup.size];
+export function pageDimensions(setup: Pick<PageSetup, "size" | "landscape" | "custom">) {
+  const { width, height } = setup.custom ?? PAGE_SIZES[setup.size];
   return setup.landscape ? { width: height, height: width } : { width, height };
 }
 
@@ -61,8 +63,18 @@ export const MARGIN_PRESETS = [
   { label: "Wide", hint: "Top and bottom 2.54 cm, sides 3.81 cm", vertical: 96, horizontal: 144 },
 ] as const;
 
-// For a portrait sheet (width below height).
-export function closestPageSize(width: number, height: number): PageSizeName {
+// How far (px) a sheet may be off a named size and still be that size.
+const SIZE_TOLERANCE = 6;
+
+// The named size of a portrait sheet (width below height), or its own size when it is none of them.
+export function pageSizeOf(width: number, height: number): Pick<PageSetup, "size" | "custom"> {
+  const size = closestPageSize(width, height);
+  const named = PAGE_SIZES[size];
+  const fits = Math.abs(named.width - width) <= SIZE_TOLERANCE && Math.abs(named.height - height) <= SIZE_TOLERANCE;
+  return fits ? { size } : { size, custom: { width, height } };
+}
+
+function closestPageSize(width: number, height: number): PageSizeName {
   let best: PageSizeName = "A4";
   let bestDistance = Infinity;
   for (const [name, size] of Object.entries(PAGE_SIZES) as [PageSizeName, { width: number; height: number }][]) {

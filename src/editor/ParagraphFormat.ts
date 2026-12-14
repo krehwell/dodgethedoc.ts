@@ -10,6 +10,27 @@ declare module "@tiptap/core" {
 }
 
 const BLOCKS = ["paragraph", "heading"];
+
+// A line on one side of a paragraph: its width and its distance from the text in pt.
+export interface ParagraphBorder {
+  width: number;
+  color: string;
+  style: "solid" | "double" | "dotted" | "dashed";
+  space: number;
+}
+export const BORDER_SIDES = ["top", "bottom", "left", "right"] as const;
+export type ParagraphBorders = Partial<Record<(typeof BORDER_SIDES)[number], ParagraphBorder>>;
+
+function readBorders(element: HTMLElement): ParagraphBorders | null {
+  try {
+    return element.dataset.borders ? JSON.parse(element.dataset.borders) : null;
+  } catch {
+    return null;
+  }
+}
+
+// CSS needs 3 lines' worth of width to draw a double line.
+const cssWidth = (border: ParagraphBorder) => (border.style === "double" ? Math.max(border.width * 3, 2.25) : border.width);
 // Word's default tab width: half an inch.
 export const INDENT_STEP = 48;
 
@@ -19,34 +40,93 @@ const px = (property: string) => ({
 });
 
 // Word's paragraph settings that are not alignment or line spacing: indents (px), the space
-// before and after (pt) and the background color. All null means "the editor's own look".
+// before and after (pt), the background color and the border lines. All null means "the
+// editor's own look".
 export const ParagraphFormat = Extension.create({
   name: "paragraphFormat",
 
   addGlobalAttributes() {
+    // The bullet or number of a list item is as big as the text of its first paragraph.
+    const markSize = {
+      default: null,
+      parseHTML: (element: HTMLElement) => (element.style.fontSize.endsWith("pt") ? parseFloat(element.style.fontSize) : null),
+      renderHTML: (attrs: Record<string, unknown>) => (attrs.markSize ? { style: `font-size: ${attrs.markSize}pt` } : {}),
+    };
+    // The font of that text: bullets, numbers and heading numbers are written in it.
+    const markFont = {
+      default: null,
+      parseHTML: (element: HTMLElement) => element.dataset.font ?? null,
+      renderHTML: (attrs: Record<string, unknown>) => (attrs.markFont ? { "data-font": attrs.markFont, style: `font-family: ${JSON.stringify(attrs.markFont)}` } : {}),
+    };
     return [
+      { types: ["listItem"], attributes: { markSize, markFont } },
+      {
+        // The number Word gives a numbered heading ("1.2", "CHAPTER 3"), shown in front of it.
+        // shortcut: read from the file and not counted on: a new heading has no number. Count
+        // them here when headings get a "numbered" switch.
+        types: ["heading"],
+        attributes: {
+          number: {
+            default: null,
+            parseHTML: (element: HTMLElement) => element.dataset.number ?? null,
+            renderHTML: (attrs: Record<string, unknown>) => (attrs.number ? { "data-number": attrs.number } : {}),
+          },
+        },
+      },
       {
         types: BLOCKS,
         attributes: {
           indentLeft: { ...px("margin-left"), renderHTML: (attrs) => (attrs.indentLeft ? { style: `margin-left: ${attrs.indentLeft}px` } : {}) },
-          indentRight: { ...px("margin-right"), renderHTML: (attrs) => (attrs.indentRight ? { style: `margin-right: ${attrs.indentRight}px` } : {}) },
+          // A right tab stop (the page numbers of a table of contents) sits in the right indent,
+          // where CSS lets no text go. So such a paragraph is shown without its right indent.
+          // shortcut: a title too long for its line then wraps at the margin, not at the indent.
+          indentRight: {
+            default: null,
+            parseHTML: (element) => Number(element.dataset.indentRight) || null,
+            renderHTML: (attrs) => {
+              if (!attrs.indentRight) return {};
+              const reachesMargin = (attrs.tabs as { align: string }[] | null)?.some((stop) => stop.align === "right");
+              return { "data-indent-right": attrs.indentRight, ...(reachesMargin ? {} : { style: `margin-right: ${attrs.indentRight}px` }) };
+            },
+          },
           // Negative is a hanging indent.
           indentFirst: { ...px("text-indent"), renderHTML: (attrs) => (attrs.indentFirst ? { style: `text-indent: ${attrs.indentFirst}px` } : {}) },
           // Padding, not margin: the space above a heading is padding in document.css too.
+          // With a background or a line above, the space must stay outside of them: a margin.
           spaceBefore: {
             default: null,
-            parseHTML: (element) => (element.style.paddingTop ? parseFloat(element.style.paddingTop) : null),
-            renderHTML: (attrs) => (attrs.spaceBefore === null ? {} : { style: `padding-top: ${attrs.spaceBefore}pt` }),
+            parseHTML: (element) => (element.dataset.before ? Number(element.dataset.before) : null),
+            renderHTML: (attrs) =>
+              attrs.spaceBefore === null
+                ? {}
+                : { "data-before": attrs.spaceBefore, style: `${attrs.shade || attrs.borders ? "margin-top" : "padding-top"}: ${attrs.spaceBefore}pt` },
           },
           spaceAfter: {
             default: null,
             parseHTML: (element) => (element.style.marginBottom ? parseFloat(element.style.marginBottom) : null),
             renderHTML: (attrs) => (attrs.spaceAfter === null ? {} : { style: `margin-bottom: ${attrs.spaceAfter}pt` }),
           },
+          // The text size the lines of the paragraph are made for (pt), Word's size of the
+          // paragraph mark. Without it a paragraph of small text would keep lines for 12 pt.
+          markSize,
+          markFont,
           shade: {
             default: null,
             parseHTML: (element) => element.style.backgroundColor || null,
             renderHTML: (attrs) => (attrs.shade ? { style: `background-color: ${attrs.shade}` } : {}),
+          },
+          borders: {
+            default: null,
+            parseHTML: readBorders,
+            renderHTML: (attrs) => {
+              const borders = attrs.borders as ParagraphBorders | null;
+              if (!borders) return {};
+              const style = BORDER_SIDES.flatMap((side) => {
+                const border = borders[side];
+                return border ? [`border-${side}: ${cssWidth(border)}pt ${border.style} ${border.color}`, `padding-${side}: ${border.space}pt`] : [];
+              });
+              return { "data-borders": JSON.stringify(borders), style: style.join("; ") };
+            },
           },
         },
       },

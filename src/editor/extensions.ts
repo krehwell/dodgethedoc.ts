@@ -21,6 +21,7 @@ import { type PageSetup, paginationOptions } from "./pagination";
 import { RestoreCaret } from "./RestoreCaret";
 import { Review } from "./Review";
 import { TableBorders } from "./TableBorders";
+import { TabStops } from "./TabStops";
 import { TableRowGroups } from "./TableRowGroups";
 import { TextBox } from "./TextBox";
 import { MathNode, WordObject } from "./WordObject";
@@ -47,6 +48,7 @@ export function createExtensions(pageSetup: PageSetup) {
     TableRowGroups,
     CellColor,
     TableBorders,
+    TabStops,
     TextBox,
     CellSelecting,
     KeepStoredMarks,

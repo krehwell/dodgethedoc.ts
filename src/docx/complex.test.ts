@@ -23,9 +23,9 @@ test("a complex Word file is read with its styles, changes, comments, equation a
   const [heading, body, firstList, , secondList] = content.content!;
 
   // Font, size and color come from the heading style and the theme, spacing from the styles.
-  expect(heading!.attrs).toEqual({ level: 1, spaceBefore: 12, spaceAfter: 0, lineHeight: "1.32" });
+  expect(heading!.attrs).toEqual({ level: 1, spaceBefore: 12, spaceAfter: 0, lineHeight: "1.32", markSize: 16, markFont: "Cambria" });
   expect(fontOf(heading!.content![0]!)).toEqual({ color: "#2f5496", fontSize: "16pt", fontFamily: "Cambria" });
-  expect(body!.attrs).toEqual({ spaceAfter: 10, lineHeight: "1.32" });
+  expect(body!.attrs).toEqual({ spaceAfter: 10, lineHeight: "1.32", markSize: 11, markFont: "Georgia" });
 
   const plain = { type: "textStyle", attrs: { fontSize: "11pt", fontFamily: "Georgia" } };
   const comment = { type: "comment", attrs: { id: "5", author: "Ana", date: "2026-01-02T03:04:05.000Z", text: "Is this right?" } };
