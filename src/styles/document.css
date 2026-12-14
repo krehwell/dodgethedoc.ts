@@ -238,13 +238,20 @@
   padding: 0 1px 1px 0;
 }
 
-/* Tables with vertically merged cells are drawn as real tables, one per row group.
-   shortcut: those use equal column widths, custom widths only apply to tables without row spans. */
+/* Tables with vertically merged cells are drawn as real tables, one per row group. With
+   column widths of their own, every cell carries its width (TableRowGroups.ts). */
 .tiptap .table-row-group > tbody {
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
 }
+
+/* Word widens a column whose text does not fit, so these do too.
+   shortcut: each row group is a table of its own and may end up a few px off its neighbors. */
+.tiptap .table--sized .table-row-group > tbody {
+  table-layout: auto;
+}
+
 
 /* Column resize handles: only while the pointer is over the table. */
 .tiptap div:has(> .table-plus) .handle {
@@ -580,6 +587,19 @@
 .tiptap .text-box > :last-child {
   margin-bottom: 0;
 }
+
+/* Text in the middle or at the bottom of its cell. Cells are grid items, except in the row
+   groups of a table with merged cells: those are real table cells. */
+.tiptap .cell--middle { align-content: center; }
+.tiptap .cell--bottom { align-content: end; }
+.tiptap .table-row-group .cell--middle { align-content: normal; vertical-align: middle; }
+.tiptap .table-row-group .cell--bottom { align-content: normal; vertical-align: bottom; }
+
+/* A cell without a line on one side. The cell next to it draws its own line there, if it has one. */
+.tiptap .cell--no-t { border-top-color: transparent !important; }
+.tiptap .cell--no-r { border-right-color: transparent !important; }
+.tiptap .cell--no-b { border-bottom-color: transparent !important; }
+.tiptap .cell--no-l { border-left-color: transparent !important; }
 
 /* Like Word's "View gridlines": the cells of a table without lines stay visible while editing. */
 .tiptap .table--borderless td,

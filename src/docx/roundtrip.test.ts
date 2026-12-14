@@ -91,6 +91,12 @@ const DOCUMENT: JSONContent = {
       attrs: { columnSize: "", borderless: true },
       content: [{ type: "tableRow", content: [cell("tableCell", "no"), cell("tableCell", "lines")] }],
     },
+    // Black lines like Word's, a cell with its text in the middle and one without a line at the bottom.
+    {
+      type: "table",
+      attrs: { columnSize: "", lineColor: "#000000" },
+      content: [{ type: "tableRow", content: [cell("tableCell", "middle", { valign: "middle" }), cell("tableCell", "open", { noLines: "b" })] }],
+    },
     { type: "textBox", attrs: { width: 200, fill: "#fef08a", border: null }, content: [paragraph({}, text("in a box", { type: "bold" })), paragraph({}, text("second line"))] },
     { type: "textBox", attrs: { width: 320, fill: null, border: "#1d4ed8" }, content: [paragraph({ textAlign: "center" }, text("framed"))] },
     paragraph({}, text("the end")),

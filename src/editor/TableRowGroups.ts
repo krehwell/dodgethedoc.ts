@@ -1,6 +1,7 @@
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 // tiptap-table-plus draws a table with vertically merged cells as "row groups": rows that
 // share a merged cell are wrapped in one tableRowGroup, so a page break never cuts through
@@ -53,9 +54,49 @@ export const TableRowGroups = Extension.create({
           return tr.docChanged ? tr : null;
         },
       }),
+      // A row group is drawn as a real table, which knows nothing of the column widths the
+      // table keeps as percentages. So every cell of a grouped table is told its own width.
+      new Plugin({
+        key: new PluginKey("tableGroupWidths"),
+        state: {
+          init: (_, state) => cellWidths(state.doc),
+          apply: (tr, value) => (tr.docChanged ? cellWidths(tr.doc) : value),
+        },
+        props: { decorations(state) { return this.getState(state); } },
+      }),
     ];
   },
 });
+
+function cellWidths(doc: ProseMirrorNode): DecorationSet {
+  const decorations: Decoration[] = [];
+  doc.descendants((table, tablePos) => {
+    if (table.type.name !== "table") return true;
+    const sizes = String(table.attrs.columnSize ?? "").split(",").map(Number).filter((size) => size > 0);
+    if (!sizes.length || table.firstChild?.type.name !== "tableRowGroup") return true;
+    decorations.push(Decoration.node(tablePos, tablePos + table.nodeSize, { class: "table--sized" }));
+
+    // Rows a cell from above still reaches into, per column.
+    const reach: number[] = [];
+    table.descendants((row, rowPos) => {
+      if (row.type.name !== "tableRow") return true;
+      let column = 0;
+      row.forEach((cell, offset) => {
+        while (reach[column]! > 0) column++;
+        const span = cell.attrs.colspan || 1;
+        const width = sizes.slice(column, column + span).reduce((sum, size) => sum + size, 0);
+        const at = tablePos + 1 + rowPos + 1 + offset;
+        if (width) decorations.push(Decoration.node(at, at + cell.nodeSize, { style: `width: ${+width.toFixed(2)}%` }));
+        for (let index = 0; index < span; index++) reach[column + index] = cell.attrs.rowspan || 1;
+        column += span;
+      });
+      for (let index = 0; index < reach.length; index++) reach[index] = Math.max(0, (reach[index] ?? 0) - 1);
+      return false;
+    });
+    return true; // a cell can hold a table of its own
+  });
+  return DecorationSet.create(doc, decorations);
+}
 
 // Consecutive rows that are tied together by a cell spanning several rows.
 function groupRows(rows: ProseMirrorNode[]): ProseMirrorNode[][] {

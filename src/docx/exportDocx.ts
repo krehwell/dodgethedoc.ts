@@ -37,6 +37,7 @@ import {
   TabStopType,
   Table,
   TableBorders,
+  VerticalAlignTable,
   TableCell,
   TableRow,
   TextRun,
@@ -47,6 +48,7 @@ import {
   createVmlShape,
 } from "docx";
 import { type Edge, type PageSetup, pageDimensions } from "../editor/pageSetup";
+import { CELL_SIDES } from "../editor/CellColor";
 import { BORDER_SIDES, type ParagraphBorders } from "../editor/ParagraphFormat";
 import type { TabStop } from "../editor/TabStops";
 import { TEXT_BOX_WIDTH } from "../editor/TextBox";
@@ -83,6 +85,8 @@ export const HEADING_LOOK = [
 
 // The grey of a header cell that has no color of its own.
 export const HEADER_FILL = "F1F3F5";
+// The line color of the editor's own tables (--table-border in app.css).
+export const TABLE_LINE = "D5D8DC";
 const BULLETS = "bullets";
 const NUMBERS = "numbers";
 // The <ol type> values the editor uses, and their DOCX number formats.
@@ -363,6 +367,8 @@ function orderedReference(node: JSONContent, context: Context): string {
   return reference;
 }
 
+const NO_LINE = { style: BorderStyle.NONE, size: 0, color: "auto" };
+
 function table(node: JSONContent, context: Context): Table {
   // The paginated table may wrap rows in row groups: the file only needs the rows.
   const tableRows = (node.content ?? []).flatMap((child) => (child.type === "tableRowGroup" ? (child.content ?? []) : [child]));
@@ -392,15 +398,20 @@ function table(node: JSONContent, context: Context): Table {
             : isHeader
               ? { shading: { type: ShadingType.CLEAR, fill: HEADER_FILL, color: "auto" } }
               : {}),
+          ...(cell.attrs?.valign ? { verticalAlign: cell.attrs.valign === "middle" ? VerticalAlignTable.CENTER : VerticalAlignTable.BOTTOM } : {}),
+          ...(cell.attrs?.noLines
+            ? { borders: Object.fromEntries([...String(cell.attrs.noLines)].flatMap((side) => (side in CELL_SIDES ? [[CELL_SIDES[side as keyof typeof CELL_SIDES], NO_LINE]] : []))) }
+            : {}),
           margins: { top: 60, bottom: 60, left: 108, right: 108 },
           children: blocks(cell.content ?? [{ type: "paragraph" }], context),
         });
       }),
     });
   });
+  const line = { style: BorderStyle.SINGLE, size: 4, color: (node.attrs?.lineColor && cssColorToHex(node.attrs.lineColor)) || TABLE_LINE };
   return new Table({
     rows,
-    ...(node.attrs?.borderless ? { borders: TableBorders.NONE } : {}),
+    borders: node.attrs?.borderless ? TableBorders.NONE : { top: line, bottom: line, left: line, right: line, insideHorizontal: line, insideVertical: line },
     width: { size: 100, type: WidthType.PERCENTAGE },
     ...(columns.length ? { columnWidths: columns } : {}),
   });

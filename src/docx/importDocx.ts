@@ -3,7 +3,7 @@ import JSZip from "jszip";
 import { DEFAULT_PAGE_SETUP, type Edge, type PageSetup, pageSizeOf } from "../editor/pageSetup";
 import type { KeptPart, KeptRelation, WordObjectKind } from "../editor/WordObject";
 import { chartSvg, shapeSvg } from "./drawings";
-import { BASE_LINE, HEADER_FILL, HEADING_LOOK, STYLE_CODE, STYLE_HEADING_NUMBER, STYLE_INLINE_CODE, STYLE_QUOTE, STYLE_RULE } from "./exportDocx";
+import { BASE_LINE, HEADER_FILL, HEADING_LOOK, TABLE_LINE, STYLE_CODE, STYLE_HEADING_NUMBER, STYLE_INLINE_CODE, STYLE_QUOTE, STYLE_RULE } from "./exportDocx";
 import { BORDER_SIDES, type ParagraphBorder, type ParagraphBorders } from "../editor/ParagraphFormat";
 import type { TabStop } from "../editor/TabStops";
 import { DEFAULT_FONT, EMU_PER_PX, WORD_SINGLE_LINE, halfPointsToCss, twipsToPx, wordLineToCss } from "./units";
@@ -442,6 +442,18 @@ function hasAncestorBetween(element: Element, stop: Element, name: string): bool
 function parseTable(element: Element, pkg: Package): JSONContent | undefined {
   // Column widths as percentages of the table, the way the editor's table stores them.
   const grid = children(child(element, "tblGrid") ?? element, "gridCol").map((column) => Number(attr(column, "w")) || 0);
+  // Word lays a table out by the widths its cells ask for. The grid is often left over from
+  // an earlier shape of the table, so a cell that fills one column says how wide that column is.
+  for (const row of tableRows(element)) {
+    let column = Number(val(child(child(row, "trPr"), "gridBefore"))) || 0;
+    for (const cell of children(row, "tc")) {
+      const properties = child(cell, "tcPr");
+      const span = Number(val(child(properties, "gridSpan"))) || 1;
+      const width = child(properties, "tcW");
+      if (span === 1 && attr(width, "type") === "dxa" && Number(attr(width, "w")) > 0 && column < grid.length) grid[column] = Number(attr(width, "w"));
+      column += span;
+    }
+  }
   const gridTotal = grid.reduce((sum, width) => sum + width, 0);
   // Equal columns are the editor's default and need no sizes.
   const uneven = grid.every(Boolean) && Math.max(...grid) - Math.min(...grid) > gridTotal * 0.005;
@@ -453,7 +465,23 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
   const drawn = (borders: Element | undefined) => !!borders && children(borders).some((side) => !["none", "nil"].includes(val(side) ?? "none"));
   const tableProperties = child(element, "tblPr");
   const styled = pkg.tableStyles.get(val(child(tableProperties, "tblStyle")) ?? pkg.defaultTableStyle) ?? [];
-  let borderless = !drawn(resolve([...styled, ...(tableProperties ? [tableProperties] : [])], (item) => child(item, "tblBorders")));
+  const tableBorders = resolve([...styled, ...(tableProperties ? [tableProperties] : [])], (item) => child(item, "tblBorders"));
+  let borderless = !drawn(tableBorders);
+  const isLine = (border: Element | undefined) => !!border && !["none", "nil"].includes(val(border) ?? "none");
+  // The color of the first line found. Word's "auto" is black.
+  let lineColor: string | undefined;
+  const seen = (border: Element | undefined) => {
+    if (isLine(border)) lineColor ??= hexColor(attr(border, "color")) ?? "#000000";
+    return isLine(border);
+  };
+  const rowCount = tableRows(element).length;
+  // The sides a cell has no line on: its own setting, else what the table says for that place.
+  // shortcut: a cell that says "no line" loses to a neighbor whose line comes from the table.
+  const missingLines = (own: Element | undefined, row: number, column: number, span: number) => {
+    const inherited = { t: row === 0 ? "top" : "insideH", b: row === rowCount - 1 ? "bottom" : "insideH", l: column === 0 ? "left" : "insideV", r: column + span >= grid.length ? "right" : "insideV" };
+    const names = { t: ["top"], b: ["bottom"], l: ["left", "start"], r: ["right", "end"] };
+    return (["t", "r", "b", "l"] as const).filter((side) => !seen(names[side].map((name) => child(own, name)).find(present) ?? child(tableBorders, inherited[side]) ?? (inherited[side] === "left" ? child(tableBorders, "start") : inherited[side] === "right" ? child(tableBorders, "end") : undefined))).join("");
+  };
 
   const emptyCell = (colspan: number): JSONContent => ({
     type: "tableCell",
@@ -461,7 +489,7 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
     content: [{ type: "paragraph" }],
   });
 
-  const rows = tableRows(element).map((row) => {
+  const rows = tableRows(element).map((row, rowIndex) => {
     const rowProperties = child(row, "trPr");
     const isHeader = toggle(rowProperties, "tblHeader") === true;
     const cells: JSONContent[] = [];
@@ -485,9 +513,11 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
         const fill = attr(child(properties, "shd"), "fill")?.toLowerCase();
         // The grey of a header cell is the editor's own look, not a chosen color.
         const hasColor = fill && fill !== "auto" && !(isHeader && fill === HEADER_FILL.toLowerCase());
+        const noLines = missingLines(child(properties, "tcBorders"), rowIndex, column, colspan);
+        const valign = { center: "middle", bottom: "bottom" }[val(child(properties, "vAlign")) ?? ""];
         const node: JSONContent = {
           type: isHeader ? "tableHeader" : "tableCell",
-          attrs: { colspan, rowspan: 1, ...(hasColor ? { background: `#${fill}` } : {}) },
+          attrs: { colspan, rowspan: 1, ...(hasColor ? { background: `#${fill}` } : {}), ...(valign ? { valign } : {}), ...(noLines ? { noLines } : {}) },
           content: content.length ? content : [{ type: "paragraph" }],
         };
         cells.push(node);
@@ -500,7 +530,10 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
   });
   const filled = rows.filter((row) => row.content.length > 0);
   if (borderless) found(pkg, "edit", "Tables without lines, shown with faint guide lines");
-  return filled.length ? { type: "table", attrs: { columnSize, ...(borderless ? { borderless } : {}) }, content: filled } : undefined;
+  // A table without any line needs no word about each cell.
+  if (borderless) for (const row of filled) for (const cell of row.content) delete cell.attrs!.noLines;
+  const ownLook = !lineColor || lineColor === `#${TABLE_LINE.toLowerCase()}`;
+  return filled.length ? { type: "table", attrs: { columnSize, ...(borderless ? { borderless } : ownLook ? {} : { lineColor }) }, content: filled } : undefined;
 }
 
 // Rows of a table, also when Word wrapped them in a content control or custom XML.
@@ -760,7 +793,8 @@ function readRun(sources: Element[], pkg: Package, isLink: boolean) {
       flags.subscript = position === "subscript";
     }
     const color = val(child(properties, "color"));
-    if (color && color !== "auto" && !isLink) style.color = `#${color.toLowerCase()}`;
+    // "auto" takes back the color a style gave: kept as a word until all sources are merged.
+    if (color && !isLink) style.color = color === "auto" ? "auto" : `#${color.toLowerCase()}`;
     const size = Number(val(child(properties, "sz")));
     if (size) style.fontSize = halfPointsToCss(size);
     const fonts = child(properties, "rFonts");
@@ -795,13 +829,14 @@ function runMarks(run: Element, pkg: Package, isLink: boolean): Mark[] | undefin
   const look: Record<string, string[]> = {
     fontFamily: [DEFAULT_FONT.toLowerCase(), "carlito"],
     fontSize: [halfPointsToCss(heading ? HEADING_LOOK[heading - 1]!.size : 24)],
-    color: ["#222325", "#000000"],
+    color: ["#222325", "#000000", "auto"],
   };
   for (const [key, plain] of Object.entries(look)) if (plain.includes(styled.style[key]?.toLowerCase() ?? "")) delete styled.style[key];
   if (heading) delete styled.flags.bold;
 
   const flags = { ...styled.flags, ...own.flags };
   const style = { ...styled.style, ...own.style };
+  if (style.color === "auto") delete style.color;
   if (flags.hidden) return undefined;
   const marks: Mark[] = TOGGLES.filter((type) => flags[type]).map((type) => ({ type }));
   if (Object.keys(style).length) marks.push({ type: "textStyle", attrs: style });
