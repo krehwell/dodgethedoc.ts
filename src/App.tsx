@@ -10,6 +10,7 @@ import { loadDraft, saveDraft } from "./files/draft";
 import { openDocx, saveFile } from "./files/fileStore";
 import { toHtmlPage, toMarkdown, toText } from "./files/exportOther";
 import { printDocument } from "./files/printDocument";
+import { LinkBubble } from "./LinkBubble";
 import { OpenReport } from "./OpenReport";
 import { Panel, type PanelTab } from "./panel/Panel";
 import { Ribbon } from "./ribbon/Ribbon";
@@ -253,6 +254,7 @@ export function App() {
           >
             <EditorContent editor={editor} />
             <TableHandles editor={editor} zoom={zoom} />
+            <LinkBubble editor={editor} zoom={zoom} />
           </div>
         </main>
           {report && <OpenReport key={report.name} {...report} onClose={() => setReport(null)} />}

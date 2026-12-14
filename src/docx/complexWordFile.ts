@@ -1,6 +1,7 @@
 // Builds a Word file with the things the editor does not make itself: styles and a theme,
 // tracked changes, a comment, an equation, a chart with its data, a list that goes on after
-// other text, a table without lines and a text box. Used by complex.test.ts, and saved as samples/complex-word-file.docx with:
+// other text, a table without lines, a text box, links written as fields with a bookmark to
+// jump to, and a picture with the text around it. Used by complex.test.ts, and saved as samples/complex-word-file.docx with:
 //   bun -e 'import("./src/docx/complexWordFile.ts").then(async (m) => Bun.write("samples/complex-word-file.docx", await m.wordFile()))'
 import JSZip from "jszip";
 
@@ -21,6 +22,17 @@ const TEXT_BOX =
   '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">' +
   `<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:spPr><a:solidFill><a:srgbClr val="DDEBF7"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx>${BOX_TEXT}</wps:txbx></wps:wsp>` +
   `</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml"><v:textbox>${BOX_TEXT}</v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent>`;
+// A link the way Word writes one it made itself: a field with the address as its instruction.
+const field = (instruction: string, shown: string) =>
+  `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${instruction} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${run(shown)}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+const LINKS = `<w:p><w:bookmarkStart w:id="0" w:name="_GoBack"/><w:bookmarkEnd w:id="0"/><w:bookmarkStart w:id="1" w:name="start"/><w:bookmarkEnd w:id="1"/>${run("Go to ")}${field('HYPERLINK "https://example.com/a b" \\o "tip"', "the site")}${run(" or ")}<w:fldSimple w:instr=' HYPERLINK \\l "start" '>${run("back here")}</w:fldSimple></w:p>`;
+// A picture on the right with the text tight around it, placed by a distance like Word does after a drag.
+const FLOATING_PICTURE =
+  '<w:drawing><wp:anchor behindDoc="0"><wp:positionH relativeFrom="column"><wp:posOffset>4000000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>' +
+  '<wp:extent cx="952500" cy="952500"/><wp:wrapTight wrapText="bothSides"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+  '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="rId8"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing>';
+// One blue pixel.
+const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==";
 const cell = (text: string) => `<w:tc><w:p>${run(text)}</w:p></w:tc>`;
 
 const DOCUMENT_XML = `<?xml version="1.0" encoding="UTF-8"?><w:document ${W}><w:body>
@@ -34,7 +46,9 @@ ${listItem("fourth")}
 <w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6"/></w:pBdr></w:pPr></w:p>
 <w:tbl><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr>${cell("Name")}${cell("Ana")}</w:tr></w:tbl>
 <w:p><w:r>${TEXT_BOX}</w:r></w:p>
-<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:cols w:num="2"/></w:sectPr>
+${LINKS}
+<w:p><w:r>${FLOATING_PICTURE}</w:r>${run("Text beside the picture.")}</w:p>
+<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1440" w:right="1440"/><w:cols w:num="2"/></w:sectPr>
 </w:body></w:document>`;
 
 const STYLES_XML = `<w:styles ${W}>
@@ -59,8 +73,9 @@ export async function wordFile(): Promise<ArrayBuffer> {
   zip.file("word/document.xml", DOCUMENT_XML);
   zip.file(
     "word/_rels/document.xml.rels",
-    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="${OFFICE}/chart" Target="charts/chart1.xml"/></Relationships>`,
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="${OFFICE}/chart" Target="charts/chart1.xml"/><Relationship Id="rId8" Type="${OFFICE}/image" Target="media/image1.png"/></Relationships>`,
   );
+  zip.file("word/media/image1.png", PIXEL, { base64: true });
   zip.file("word/styles.xml", STYLES_XML);
   zip.file(
     "word/theme/theme1.xml",

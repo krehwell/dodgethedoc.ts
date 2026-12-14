@@ -70,6 +70,12 @@ interface Package {
   comments: Map<string, { author: string; date: string; text: string }>;
   // Comments whose range is open at the text being read. Ranges cross paragraphs.
   openComments: Set<string>;
+  // Bookmarks open at the text being read, by id. One that closes before any text was read
+  // waits in `pendingBookmarks` for the next text, so a bookmark on an empty spot is kept.
+  openBookmarks: Map<string, { name: string; used: boolean }>;
+  pendingBookmarks: string[];
+  // The text column of the page (px): its width and how far it is from the page's left edge.
+  column: { left: number; width: number };
   // The paragraph being read: what its style gives every run in it.
   paragraph: { run: Element[]; heading?: number };
   // Kept objects, filled in with their files after the text is read (reading a file waits).
@@ -117,8 +123,14 @@ export async function importDocx(data: ArrayBuffer): Promise<ImportedDocument> {
   for (const comment of commentsXml ? descendants(parseXml(commentsXml), "comment") : []) {
     comments.set(attr(comment, "id") ?? "", { author: attr(comment, "author") ?? "", date: attr(comment, "date") ?? "", text: noteText(comment) });
   }
+  const body = child(parseXml(documentXml).documentElement, "body");
+  if (!body) throw new Error("This Word document has no body.");
+  const page = descendants(body, "sectPr").at(-1);
+  const twips = (element: string, name: string) => twipsToPx(Number(attr(child(page, element), name)) || 0);
+
   const pkg: Package = {
     zip,
+    column: { left: twips("pgMar", "left"), width: twips("pgSz", "w") - twips("pgMar", "left") - twips("pgMar", "right") },
     relationships,
     relations,
     contentType: await readContentTypes(zip),
@@ -131,14 +143,13 @@ export async function importDocx(data: ArrayBuffer): Promise<ImportedDocument> {
     endnotes: await readNotes(zip, "word/endnotes.xml", "endnote"),
     comments,
     openComments: new Set(),
+    openBookmarks: new Map(),
+    pendingBookmarks: [],
     paragraph: { run: [] },
     objects: [],
     report: new Map(),
     tableDepth: 0,
   };
-
-  const body = child(parseXml(documentXml).documentElement, "body");
-  if (!body) throw new Error("This Word document has no body.");
 
   const content = group(blockElements(body).flatMap((element) => parseBlock(element, pkg)), pkg);
   await Promise.all(pkg.objects.map((object) => fillObject(object.node, object.element, pkg)));
@@ -464,24 +475,50 @@ const counter = (list: { numId: string; level: number }) => `${list.numId}:${lis
 // in between, the caller splits the paragraph there.
 function parseInlines(parent: Element, pkg: Package, marks: Mark[]): JSONContent[] {
   const output: JSONContent[] = [];
-  // Complex fields (page numbers, TOC entries) keep a cached result between "separate" and "end".
-  // The instruction part in front of it must not show up as text.
-  let inInstruction = false;
+  // Complex fields (page numbers, TOC entries, links) keep a cached result between "separate"
+  // and "end". The instruction in front of it must not show up as text: it is collected here,
+  // and when it is a HYPERLINK the result becomes a link.
+  let instruction: string | null = null;
+  let fieldLink: Mark | undefined;
+  const linked = (link: Mark | undefined) => (link && !marks.some((mark) => mark.type === "link") ? [...marks, link] : marks);
 
   for (const element of children(parent)) {
     switch (tag(element)) {
       case "r": {
         const fieldChar = attr(child(element, "fldChar"), "fldCharType");
-        if (fieldChar === "begin") inInstruction = true;
-        else if (fieldChar === "separate" || fieldChar === "end") inInstruction = false;
-        if (!inInstruction) output.push(...parseRun(element, pkg, marks));
+        if (fieldChar === "begin") instruction = "";
+        else if (fieldChar === "separate") {
+          fieldLink = hyperlinkField(instruction ?? "");
+          instruction = null;
+        } else if (fieldChar === "end") {
+          fieldLink = undefined;
+          instruction = null;
+        }
+        if (instruction === null) output.push(...parseRun(element, pkg, linked(fieldLink)));
+        else instruction += children(element, "instrText").map((item) => item.textContent ?? "").join("");
         break;
       }
       case "hyperlink": {
+        // To another file or site, to a bookmark in this document, or to a place in another file.
         const target = pkg.relationships.get(attr(element, "id") ?? "");
         const anchor = attr(element, "anchor");
-        const href = target ?? (anchor ? `#${anchor}` : undefined);
-        output.push(...parseInlines(element, pkg, href ? [...marks, { type: "link", attrs: { href } }] : marks));
+        const href = target || anchor ? `${target ?? ""}${anchor ? `#${anchor}` : ""}` : undefined;
+        output.push(...parseInlines(element, pkg, linked(href ? { type: "link", attrs: { href } } : undefined)));
+        break;
+      }
+      case "fldSimple":
+        output.push(...parseInlines(element, pkg, linked(hyperlinkField(attr(element, "instr") ?? ""))));
+        break;
+      case "bookmarkStart": {
+        const name = attr(element, "name") ?? "";
+        // "_GoBack" is where the cursor last was, Word's own note to itself.
+        if (name && name !== "_GoBack") pkg.openBookmarks.set(attr(element, "id") ?? "", { name, used: false });
+        break;
+      }
+      case "bookmarkEnd": {
+        const bookmark = pkg.openBookmarks.get(attr(element, "id") ?? "");
+        if (bookmark && !bookmark.used) pkg.pendingBookmarks.push(bookmark.name);
+        pkg.openBookmarks.delete(attr(element, "id") ?? "");
         break;
       }
       // Tracked changes. Moved text is a deletion where it was and an insertion where it went.
@@ -508,7 +545,6 @@ function parseInlines(parent: Element, pkg: Package, marks: Mark[]): JSONContent
         break;
       // Wrappers whose content is ordinary runs.
       case "smartTag":
-      case "fldSimple":
       case "sdtContent":
       case "sdt":
         output.push(...parseInlines(element, pkg, marks));
@@ -526,7 +562,10 @@ function parseRun(run: Element, pkg: Package, inherited: Mark[]): JSONContent[] 
     const comment = pkg.comments.get(id);
     return comment ? [{ type: "comment", attrs: { id, ...comment } }] : [];
   });
-  const marks = [...inherited, ...comments, ...own];
+  // Only text can carry a bookmark: a run without any leaves it waiting.
+  const hasText = children(run).some((element) => ["t", "delText", "tab", "sym"].includes(tag(element)));
+  const bookmarks = hasText ? [...[...pkg.openBookmarks.values()].map((bookmark) => ((bookmark.used = true), bookmark.name)), ...pkg.pendingBookmarks.splice(0)] : [];
+  const marks = [...inherited, ...comments, ...bookmarks.map((name) => ({ type: "bookmark", attrs: { name } })), ...own];
   const output: JSONContent[] = [];
   const text = (value: string) => {
     if (!value) return;
@@ -578,6 +617,17 @@ function parseRun(run: Element, pkg: Package, inherited: Mark[]): JSONContent[] 
     }
   }
   return output;
+}
+
+// The link of a field instruction like: HYPERLINK "https://example.com" \l "part" \o "tip".
+// \l names a bookmark, alone for a place in this document.
+function hyperlinkField(instruction: string): Mark | undefined {
+  const rest = instruction.match(/^\s*HYPERLINK\b(.*)$/is)?.[1];
+  if (rest === undefined) return undefined;
+  const anchor = rest.match(/\\l\s+"([^"]*)"/)?.[1];
+  const address = rest.replace(/\\[a-z]\s+"[^"]*"/gi, "").match(/"([^"]*)"/)?.[1] ?? "";
+  const href = `${address}${anchor ? `#${anchor}` : ""}`;
+  return href ? { type: "link", attrs: { href } } : undefined;
 }
 
 const TOGGLES = ["bold", "italic", "underline", "strike", "superscript", "subscript"];
@@ -658,7 +708,32 @@ function parseImage(drawing: Element, pkg: Package): JSONContent | undefined {
   const extent = descendants(drawing, "extent")[0];
   const width = Math.round(Number(attr(extent, "cx")) / EMU_PER_PX) || null;
   const height = Math.round(Number(attr(extent, "cy")) / EMU_PER_PX) || null;
-  return { type: "image", attrs: { src, width, height } };
+  return { type: "image", attrs: { src, width, height, ...imageWrap(drawing, width ?? 0, pkg) } };
+}
+
+// How the text goes around a floating image (<wp:anchor>), and the side it is on.
+// Nothing for an image in the line.
+function imageWrap(drawing: Element, width: number, pkg: Package): { wrap?: string; side?: string } {
+  const anchor = descendants(drawing, "anchor")[0];
+  if (!anchor) return {};
+  const wrap = child(anchor, "wrapSquare")
+    ? "square"
+    : child(anchor, "wrapTight") || child(anchor, "wrapThrough")
+      ? "tight"
+      : child(anchor, "wrapTopAndBottom")
+        ? "topBottom"
+        : toggle(anchor, "behindDoc") || ["1", "true"].includes(attr(anchor, "behindDoc") ?? "")
+          ? "behind"
+          : "front";
+
+  const position = child(anchor, "positionH");
+  const named = child(position, "align")?.textContent ?? "";
+  if (["left", "center", "right"].includes(named)) return { wrap, side: named };
+  // Placed by a distance: the third of the text column its middle falls in.
+  const fromPage = ["page", "leftMargin"].includes(attr(position, "relativeFrom") ?? "");
+  const left = Number(child(position, "posOffset")?.textContent) / EMU_PER_PX - (fromPage ? pkg.column.left : 0);
+  const middle = (left + width / 2) / (pkg.column.width || 1);
+  return { wrap, side: middle > 2 / 3 ? "right" : middle > 1 / 3 && wrap !== "square" && wrap !== "tight" ? "center" : "left" };
 }
 
 // ---------------------------------------------------------------- kept objects

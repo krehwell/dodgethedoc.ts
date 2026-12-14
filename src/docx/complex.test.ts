@@ -59,6 +59,17 @@ test("a complex Word file is read with its styles, changes, comments, equation a
   expect(boxes[0]!.attrs).toEqual({ width: 200, fill: "#ddebf7", border: null });
   expect(find(boxes[0]!, "text").map((node) => node.text)).toEqual(["Side note"]);
 
+  // Links written as fields are links, and the bookmark on an empty spot holds on to the next text.
+  const links = find(content, "paragraph").find((node) => node.content?.[0]?.text === "Go to ")!;
+  const marks = (index: number) => links.content![index]!.marks!.filter((mark) => mark.type !== "textStyle");
+  expect(links.content!.map((node) => node.text)).toEqual(["Go to ", "the site", " or ", "back here"]);
+  expect(marks(0)).toEqual([{ type: "bookmark", attrs: { name: "start" } }]);
+  expect(marks(1)).toEqual([{ type: "link", attrs: { href: "https://example.com/a b" } }]);
+  expect(marks(3)).toEqual([{ type: "link", attrs: { href: "#start" } }]);
+
+  // A picture out of the line: tight wrap, and on the right because that is where it was dragged to.
+  expect(find(content, "image")[0]!.attrs).toMatchObject({ width: 100, height: 100, wrap: "tight", side: "right" });
+
   expect(Object.fromEntries(report.map((item) => [item.label, item.count]))).toEqual({
     "Tracked changes": 2,
     Comments: 1,
@@ -72,6 +83,9 @@ test("a complex Word file is read with its styles, changes, comments, equation a
 
 test("saving keeps the equation and the chart with its files, and reading it again changes nothing", async () => {
   const first = await importDocx(await wordFile());
+  // Pictures are left out: writing one needs the browser to read its size (checked in the browser).
+  const withoutImages = (node: JSONContent): JSONContent => ({ ...node, ...(node.content ? { content: node.content.filter((item) => item.type !== "image").map(withoutImages) } : {}) });
+  first.content = withoutImages(first.content);
   const saved = await exportDocx(first.content, DEFAULT_PAGE_SETUP);
   const zip = await JSZip.loadAsync(await saved.arrayBuffer());
 

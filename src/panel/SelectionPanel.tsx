@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { wordSpacingToCss } from "../docx/units";
+import { IMAGE_WRAPS, type ImageWrap, wrapSides } from "../editor/ImageBox";
 import { distributeColumns, duplicateColumn, duplicateRow, moveColumn, moveRow, sortColumn } from "../editor/tableCommands";
 import { ALIGN_ICONS } from "../ribbon/HomeTab";
 import { FONT_FAMILIES, FONT_SIZES, HIGHLIGHT_COLORS, LINE_SPACINGS, TEXT_COLORS, TEXT_STYLES } from "../ribbon/options";
@@ -70,12 +71,22 @@ export function SelectionPanel({ editor, counts }: { editor: Editor; counts: { w
               <SizeInput label="Image height" value={state.imageHeight ?? 0} onCommit={(height) => resizeImage(editor, null, height)} />
             </Field>
           </div>
-          <Field label="Position on the line">
+          <Field label="Wrap text">
+            <Segments
+              label="Wrap text"
+              options={IMAGE_WRAPS.map((wrap) => ({ value: wrap, label: WRAPS[wrap].label, icon: <WrapIcon wrap={wrap} /> }))}
+              value={state.imageWrap}
+              onPick={(wrap) => setImage(editor, { wrap, side: wrapSides(wrap).includes(state.imageSide) ? state.imageSide : "left" })}
+            />
+            <p className="field-hint"><strong>{WRAPS[state.imageWrap].label}.</strong> {WRAPS[state.imageWrap].hint}</p>
+          </Field>
+          {/* In the line the image moves with its paragraph, out of it the image has a side of its own. */}
+          <Field label={state.imageWrap === "inline" ? "Position on the line" : "Side of the page"}>
             <Segments
               label="Image position"
-              options={ALIGNS.slice(0, 3).map((align) => ({ value: align, label: `Image ${align}`, icon: ALIGN_ICONS[align] }))}
-              value={state.align}
-              onPick={(align) => setAlign(editor, align)}
+              options={(state.imageWrap === "inline" ? ALIGNS.slice(0, 3) : wrapSides(state.imageWrap)).map((align) => ({ value: align, label: `Image ${align}`, icon: ALIGN_ICONS[align] }))}
+              value={state.imageWrap === "inline" ? state.align : state.imageSide}
+              onPick={(align) => (state.imageWrap === "inline" ? setAlign(editor, align) : setImage(editor, { side: align }))}
             />
           </Field>
           <button type="button" className="panel-danger" onClick={() => chain().deleteSelection().run()}>Delete image</button>
@@ -203,17 +214,52 @@ export function SelectionPanel({ editor, counts }: { editor: Editor; counts: { w
 
 // Sets one side of the selected image, the other side follows to keep its shape.
 // The image stays selected, so the panel keeps showing it.
-function resizeImage(editor: Editor, width: number | null, height: number | null) {
+// Changes the selected image and keeps it selected.
+function setImage(editor: Editor, change: Record<string, unknown> | ((attrs: Record<string, unknown>) => Record<string, unknown>)) {
   editor.commands.command(({ tr, state }) => {
     const { from } = state.selection;
     const node = state.doc.nodeAt(from);
     if (node?.type.name !== "image") return false;
-    const ratio = (Number(node.attrs.width) || 1) / (Number(node.attrs.height) || 1);
-    const size = width !== null ? { width, height: Math.round(width / ratio) } : { width: Math.round(height! * ratio), height: height! };
-    tr.setNodeMarkup(from, undefined, { ...node.attrs, ...size });
+    tr.setNodeMarkup(from, undefined, { ...node.attrs, ...(typeof change === "function" ? change(node.attrs) : change) });
     tr.setSelection(NodeSelection.create(tr.doc, from));
     return true;
   });
+}
+
+function resizeImage(editor: Editor, width: number | null, height: number | null) {
+  setImage(editor, (attrs) => {
+    const ratio = (Number(attrs.width) || 1) / (Number(attrs.height) || 1);
+    return width !== null ? { width, height: Math.round(width / ratio) } : { width: Math.round(height! * ratio), height: height! };
+  });
+}
+
+const WRAPS: Record<ImageWrap, { label: string; hint: string }> = {
+  inline: { label: "In line with text", hint: "The image sits in the line like a big letter." },
+  square: { label: "Square", hint: "The text flows beside the image." },
+  tight: { label: "Tight", hint: "Word hugs the shape of the picture. Here it looks like Square." },
+  topBottom: { label: "Top and bottom", hint: "The image has its own line, no text beside it." },
+  behind: { label: "Behind text", hint: "The image takes no room, the text runs over it." },
+  front: { label: "In front of text", hint: "The image takes no room and covers the text." },
+};
+
+// Word's wrap pictures: lines of text and where the image is among them.
+function WrapIcon({ wrap }: { wrap: ImageWrap }) {
+  const line = (y: number, from = 2, to = 18) => <path key={`${y}-${from}`} d={`M${from} ${y}H${to}`} />;
+  const lines = (...ys: number[]) => ys.map((y) => line(y));
+  const picture = (x: number, y: number, size = 8) => <rect x={x} y={y} width={size} height={size} rx={1.5} fill="var(--accent)" stroke="none" />;
+  const drawings: Record<ImageWrap, ReactNode> = {
+    inline: <>{lines(3.5, 16.5)}{line(12, 2, 5)}{picture(6.5, 6, 7)}{line(12, 15, 18)}</>,
+    square: <>{lines(3.5, 16.5)}{picture(2, 6)}{line(7.5, 12, 18)}{line(12, 12, 18)}</>,
+    tight: <>{lines(3.5, 16.5)}<circle cx={6} cy={10} r={4} fill="var(--accent)" stroke="none" />{line(7.5, 11, 18)}{line(12, 11.5, 18)}</>,
+    topBottom: <>{lines(2.5, 17.5)}{picture(6, 6)}</>,
+    behind: <><g opacity={0.45}>{picture(5, 5, 10)}</g>{lines(3.5, 7.5, 12, 16.5)}</>,
+    front: <>{lines(3.5, 7.5, 12, 16.5)}{picture(5, 5, 10)}</>,
+  };
+  return (
+    <svg width={20} height={20} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" aria-hidden="true">
+      {drawings[wrap]}
+    </svg>
+  );
 }
 
 // A number that is applied when it is complete (Enter or leaving the field), so typing

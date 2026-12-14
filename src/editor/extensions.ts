@@ -2,7 +2,6 @@ import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyleKit } from "@tiptap/extension-text-style";
-import Link from "@tiptap/extension-link";
 import StarterKit from "@tiptap/starter-kit";
 import { PaginationPlus } from "tiptap-pagination-plus";
 import { TableKitPlus } from "tiptap-table-plus";
@@ -13,6 +12,7 @@ import { CellSelecting } from "./CellSelecting";
 import { ImageBox } from "./ImageBox";
 import { KeepStoredMarks } from "./KeepStoredMarks";
 import { LineHeight } from "./LineHeight";
+import { Bookmark, WordLink } from "./Links";
 import { Note } from "./Note";
 import { NotesList } from "./NotesList";
 import { PageBreak } from "./PageBreak";
@@ -30,8 +30,8 @@ import { MathNode, WordObject } from "./WordObject";
 export function createExtensions(pageSetup: PageSetup) {
   return [
     StarterKit.configure({ link: false }),
-    // Text typed right after a link stays plain, like in Word (Tiptap's default extends the link).
-    Link.extend({ inclusive: false }).configure({ openOnClick: false, autolink: true, defaultProtocol: "https" }),
+    WordLink.configure({ openOnClick: false, autolink: true, defaultProtocol: "https" }),
+    Bookmark,
     // Color, background color (the highlighter), font family, font size.
     // Line height is a block attribute here, see LineHeight.
     TextStyleKit.configure({ lineHeight: false }),

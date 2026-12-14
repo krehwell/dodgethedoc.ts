@@ -542,3 +542,71 @@
 .tiptap .table--borderless th {
   border: 1px dashed color-mix(in srgb, var(--page-muted) 28%, transparent) !important;
 }
+
+/* ---------------------------------------------------------------- images out of the line */
+
+/* The page is its own layer, so an image behind the text stays above the paper. */
+.tiptap {
+  isolation: isolate;
+}
+
+/* Beside the text. The pages are laid out with floats themselves, and a float of ours among
+   them lands at the bottom of the page. So the paragraph of the image is made a closed box:
+   the image floats inside it.
+   shortcut: the text flows beside the image in that paragraph only, and the paragraph moves to
+   the next page as a whole. Word lets the following paragraphs flow beside the image too. */
+.tiptap :is(p, h1, h2, h3, h4, h5, h6):has(> .image-box:is([data-wrap="square"], [data-wrap="tight"])) {
+  display: flow-root;
+}
+
+/* The gap is Word's default distance from text. */
+.tiptap .image-box:is([data-wrap="square"], [data-wrap="tight"]) {
+  float: left;
+  margin: 3px 12px 4px 0;
+}
+
+.tiptap .image-box:is([data-wrap="square"], [data-wrap="tight"])[data-side="right"] {
+  float: right;
+  margin: 3px 0 4px 12px;
+}
+
+/* On a line of its own. */
+.tiptap .image-box[data-wrap="topBottom"] {
+  display: block;
+  width: fit-content;
+  margin: 4px auto 4px 0;
+}
+
+.tiptap .image-box[data-wrap="topBottom"][data-side="center"] {
+  margin-inline: auto;
+}
+
+.tiptap .image-box[data-wrap="topBottom"][data-side="right"] {
+  margin-inline: auto 0;
+}
+
+/* Over or under the text, starting at the top of its paragraph. */
+.tiptap :is(p, h1, h2, h3, h4, h5, h6):has(> .image-box:is([data-wrap="behind"], [data-wrap="front"])) {
+  position: relative;
+}
+
+.tiptap .image-box:is([data-wrap="behind"], [data-wrap="front"]) {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+}
+
+.tiptap .image-box[data-wrap="behind"] {
+  z-index: -1;
+}
+
+.tiptap .image-box:is([data-wrap="behind"], [data-wrap="front"])[data-side="center"] {
+  left: 50%;
+  translate: -50% 0;
+}
+
+.tiptap .image-box:is([data-wrap="behind"], [data-wrap="front"])[data-side="right"] {
+  left: auto;
+  right: 0;
+}

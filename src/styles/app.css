@@ -1349,3 +1349,117 @@ textarea:focus-visible,
     animation: none;
   }
 }
+
+.field-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.field-hint strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* ---------------------------------------------------------------- links */
+
+.tb-form-row {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.tb-form .tb-form-row button {
+  border: 0;
+}
+
+.tb-form .tb-form-row button:first-child {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+/* The card under the link the cursor is in (LinkBubble.tsx). */
+.link-bubble {
+  position: absolute;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 360px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  font-size: 13px;
+  animation: link-bubble-in 0.14s ease-out;
+}
+
+.link-bubble button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 26px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  cursor: pointer;
+}
+
+.link-bubble button:hover {
+  background: var(--hover);
+}
+
+.link-bubble .link-bubble-target {
+  flex: 1;
+  min-width: 0;
+  color: var(--accent);
+}
+
+.link-bubble-target span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-bubble form {
+  display: flex;
+  gap: 4px;
+}
+
+.link-bubble input {
+  width: 250px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+}
+
+.link-bubble form button {
+  background: var(--text);
+  color: var(--surface);
+}
+
+.link-bubble form button:hover {
+  background: var(--text);
+  opacity: 0.85;
+}
+
+@keyframes link-bubble-in {
+  from {
+    opacity: 0;
+    translate: 0 -3px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link-bubble {
+    animation: none;
+  }
+}

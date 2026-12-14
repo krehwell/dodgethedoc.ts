@@ -1,6 +1,19 @@
 import Image from "@tiptap/extension-image";
 import { NodeSelection } from "@tiptap/pm/state";
 
+// How the text goes around an image, Word's "Wrap text" choices.
+//   inline     in the line, like a big letter
+//   square     text flows beside it
+//   tight      the same here. Word hugs the outline of the picture, and gets "tight" back on save
+//   topBottom  on a line of its own
+//   behind     no room taken, the text runs over it
+//   front      no room taken, it covers the text
+export const IMAGE_WRAPS = ["inline", "square", "tight", "topBottom", "behind", "front"] as const;
+export type ImageWrap = (typeof IMAGE_WRAPS)[number];
+export type ImageSide = "left" | "center" | "right";
+// Text cannot flow on both sides of an image here, so beside the text it is left or right.
+export const wrapSides = (wrap: ImageWrap): ImageSide[] => (wrap === "square" || wrap === "tight" ? ["left", "right"] : ["left", "center", "right"]);
+
 const CORNERS = ["nw", "ne", "sw", "se"] as const;
 const MIN_SIZE = 24;
 
@@ -10,6 +23,23 @@ const MIN_SIZE = 24;
 // under the pointer, and near a page edge the image jumps to the next page mid-drag.
 // To move an image: drag it (not a handle) to another place in the text.
 export const ImageBox = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      wrap: {
+        default: "inline",
+        parseHTML: (element) => element.dataset.wrap ?? "inline",
+        renderHTML: (attrs) => (attrs.wrap === "inline" ? {} : { "data-wrap": attrs.wrap }),
+      },
+      // Which side of the text column the image is on. Not used in the line.
+      side: {
+        default: "left",
+        parseHTML: (element) => element.dataset.side ?? "left",
+        renderHTML: (attrs) => (attrs.wrap === "inline" ? {} : { "data-side": attrs.side }),
+      },
+    };
+  },
+
   addNodeView() {
     return ({ node, view, getPos }) => {
       let current = node;
@@ -19,6 +49,8 @@ export const ImageBox = Image.extend({
       dom.append(picture);
 
       const show = () => {
+        dom.dataset.wrap = current.attrs.wrap;
+        dom.dataset.side = wrapSides(current.attrs.wrap).includes(current.attrs.side) ? current.attrs.side : "left";
         picture.src = current.attrs.src;
         picture.alt = current.attrs.alt ?? "";
         if (current.attrs.title) picture.title = current.attrs.title;
@@ -41,7 +73,7 @@ export const ImageBox = Image.extend({
           const maxWidth = view.dom.clientWidth - parseFloat(page.paddingLeft) - parseFloat(page.paddingRight);
           // The outline grows the way the image will: from the top, and from the side the
           // paragraph is aligned to (from the middle when centered).
-          const align = getComputedStyle(dom.parentElement ?? dom).textAlign;
+          const align = current.attrs.wrap === "inline" ? getComputedStyle(dom.parentElement ?? dom).textAlign : dom.dataset.side;
           const side = align === "center" ? "center" : align === "right" || align === "end" ? "right" : "left";
           const outline = document.createElement("span");
           outline.className = `image-outline image-outline--${side}`;

@@ -49,7 +49,8 @@ src/
     CellSelecting.ts   select several cells by dragging; CellColor.ts: cell background
     TableBorders.ts    a table without border lines (faint guide lines on screen)
     TextBox.ts         Word's text box: a frame with its own blocks in it
-    ImageBox.ts        image with corner handles (outline while dragging, applied on release)
+    ImageBox.ts        image with corner handles (outline while dragging, applied on release) and Word's text wrap
+    Links.ts           links like Word: Ctrl+click follows, Ctrl+K edits, bookmarks to jump to
     TableRowGroups.ts  regroups rows of tables with merged cells (replaces a buggy library plugin)
     KeepStoredMarks.ts font picked on an empty line survives an alignment/spacing change
     RestoreCaret.ts    puts the caret back when the editor is focused without one
@@ -78,6 +79,7 @@ src/
     ReviewPanel.tsx    tracked changes and the list of comments
     SelectionPanel.tsx sections follow the cursor: Image, Text, Table, word count
     DocumentPanel.tsx  page size, orientation, margins; EdgeEditor.tsx: header and footer
+  LinkBubble.tsx       card under the link the cursor is in: follow, edit, remove
   StatusPill.tsx       "Page 1 of 5 · 792 words · 100%" and the zoom slider
   OpenReport.tsx       after opening a file: what is in it and what happens to each thing
   styles/              app.css (shell), document.css (inside the pages), fonts.css
@@ -109,7 +111,7 @@ src/
   every page, edited in the panel (not on the page). No images.
 - Not built yet from Tiptap's document editor, which is the UX reference
   (https://labs.tiptap.dev/document-editor): dragging a table grip to move a row or column, cell margins
-  and row height; text wrap around images; the Design tab; columns and section breaks; checklist;
+  and row height; the Design tab; columns and section breaks; checklist;
   multiple-pages and pageless view.
 - Font, size, color, spacing and indents from Word styles and the theme fonts are applied as
   direct formatting on the text. Theme colors without a written value, tints, paragraph borders
@@ -129,6 +131,13 @@ src/
 - Tables with vertically merged cells use equal column widths. Border lines are all or nothing
   for a table (no single sides, colors or widths). Cell margins and vertical alignment from Word
   are not read.
+- Images: Word's six wrap options with a side (left, center, right). No free dragging: a distance
+  from Word becomes the nearest side. Tight looks like Square, Through is read as Tight. Text
+  flows beside an image only in the image's own paragraph. Behind / in front start at the top
+  of their paragraph.
+- Links: web, mail, a bookmark of this document ("#name"), a place in another file ("a.docx#name").
+  The screen tip and "open in new window" of a Word link are not kept. Of Word's fields only
+  HYPERLINK is read as what it is, other fields keep their last shown text.
 - Draft autosave uses localStorage (about 5 MB), so image-heavy drafts are not kept.
 
 ## Tiptap Pro packages

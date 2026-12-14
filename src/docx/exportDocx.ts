@@ -14,8 +14,11 @@ import {
   Footer,
   Header,
   HeadingLevel,
+  HorizontalPositionAlign,
+  HorizontalPositionRelativeFrom,
   type ICommentOptions,
   ImageRun,
+  InternalHyperlink,
   ImportedXmlComponent,
   InsertedTextRun,
   LevelFormat,
@@ -36,6 +39,9 @@ import {
   TableCell,
   TableRow,
   TextRun,
+  TextWrappingSide,
+  TextWrappingType,
+  VerticalPositionRelativeFrom,
   WidthType,
   createVmlShape,
 } from "docx";
@@ -117,6 +123,7 @@ interface Context {
   footnotes: Record<number, { children: Paragraph[] }>;
   endnotes: Record<number, { children: Paragraph[] }>;
   comments: CommentRanges;
+  bookmarks: Ranges;
   // Tracked changes need an id that is unique in the file, text boxes too.
   nextChange: number;
   nextTextBox: number;
@@ -141,6 +148,7 @@ export async function exportDocx(content: JSONContent, setup: PageSetup): Promis
     footnotes: {},
     endnotes: {},
     comments: commentRanges(content),
+    bookmarks: markRanges(content, "bookmark", "name"),
     nextChange: 1,
     nextTextBox: 1,
     kept: { objects: 0, relations: [], parts: new Map() },
@@ -392,49 +400,93 @@ function inlines(nodes: JSONContent[] | undefined, context: Context): ParagraphC
     const marks = node.marks ?? [];
     const link = marks.find((mark) => mark.type === "link")?.attrs?.href as string | undefined;
     const children = inline(node, context);
+    // "#name" points to a bookmark of this document. A place in another file ("a.docx#name") is an address.
+    const hyperlink = !link || !children.length ? children : link.startsWith("#") ? [new InternalHyperlink({ anchor: decodeURIComponent(link.slice(1)), children })] : [new ExternalHyperlink({ link, children })];
     return [
+      ...(context.bookmarks.starts.get(node) ?? []).flatMap((id) => rawXml(`<w:bookmarkStart w:id="${id}" w:name="${escapeXml(context.bookmarks.names[id]!)}"/>`)),
       ...(context.comments.starts.get(node) ?? []).map((id) => new CommentRangeStart(id)),
-      ...(link && children.length > 0 ? [new ExternalHyperlink({ link, children })] : children),
+      ...hyperlink,
       ...(context.comments.ends.get(node) ?? []).flatMap((id) => [new CommentRangeEnd(id), new TextRun({ children: [new CommentReference(id)] })]),
+      ...(context.bookmarks.ends.get(node) ?? []).flatMap((id) => rawXml(`<w:bookmarkEnd w:id="${id}"/>`)),
     ];
   });
 }
 
-interface CommentRanges {
-  list: ICommentOptions[];
-  // The comments (by their number in the file) that start before and end after a text node.
+// Comments and bookmarks are marks in the editor and ranges in the file: a start before the
+// first text that carries the mark and an end after the last one, also across paragraphs.
+// Found up front, because the end is not known while walking.
+interface Ranges {
+  // The key of each range (comment id, bookmark name) and its mark's attributes, by number in the file.
+  names: string[];
+  attrs: Record<string, string>[];
   starts: Map<JSONContent, number[]>;
   ends: Map<JSONContent, number[]>;
 }
 
-// A comment covers everything from the first to the last text that carries its mark, also
-// across paragraphs. Found up front, because the range end is not known while walking.
-function commentRanges(content: JSONContent): CommentRanges {
+function markRanges(content: JSONContent, type: string, key: string): Ranges {
   const found = new Map<string, { first: JSONContent; last: JSONContent; attrs: Record<string, string> }>();
   const visit = (node: JSONContent) => {
     for (const mark of node.marks ?? []) {
-      if (mark.type !== "comment") continue;
-      const id = String(mark.attrs?.id);
-      const known = found.get(id);
+      if (mark.type !== type) continue;
+      const name = String(mark.attrs?.[key]);
+      const known = found.get(name);
       if (known) known.last = node;
-      else found.set(id, { first: node, last: node, attrs: mark.attrs ?? {} });
+      else found.set(name, { first: node, last: node, attrs: mark.attrs ?? {} });
     }
     node.content?.forEach(visit);
   };
   visit(content);
 
-  const ranges: CommentRanges = { list: [], starts: new Map(), ends: new Map() };
+  const ranges: Ranges = { names: [], attrs: [], starts: new Map(), ends: new Map() };
   const add = (map: Map<JSONContent, number[]>, node: JSONContent, id: number) => map.set(node, [...(map.get(node) ?? []), id]);
-  // Comments keep their number from the file. Should one not be a number, all are counted anew.
-  const numbered = [...found.keys()].every((key) => /^\d+$/.test(key));
-  [...found].forEach(([key, { first, last, attrs }], index) => {
-    const id = numbered ? Number(key) : index;
-    const date = new Date(attrs.date ?? "");
-    ranges.list.push({ id, author: attrs.author, date: Number.isNaN(date.getTime()) ? new Date() : date, children: textParagraphs(attrs.text ?? "") });
+  // Numbers from the file are kept (comment ids). Should one not be a number, all are counted anew.
+  const numbered = [...found.keys()].every((name) => /^\d+$/.test(name));
+  [...found].forEach(([name, { first, last, attrs }], index) => {
+    const id = numbered ? Number(name) : index;
+    ranges.names[id] = name;
+    ranges.attrs[id] = attrs;
     add(ranges.starts, first, id);
     add(ranges.ends, last, id);
   });
   return ranges;
+}
+
+interface CommentRanges extends Ranges {
+  list: ICommentOptions[];
+}
+
+function commentRanges(content: JSONContent): CommentRanges {
+  const ranges = markRanges(content, "comment", "id");
+  const list = ranges.attrs.flatMap((attrs, id): ICommentOptions[] => {
+    if (!attrs) return []; // a number no comment has
+    const date = new Date(attrs.date ?? "");
+    return [{ id, author: attrs.author, date: Number.isNaN(date.getTime()) ? new Date() : date, children: textParagraphs(attrs.text ?? "") }];
+  });
+  return { ...ranges, list };
+}
+
+const WRAP_TYPES = {
+  square: TextWrappingType.SQUARE,
+  tight: TextWrappingType.TIGHT,
+  topBottom: TextWrappingType.TOP_AND_BOTTOM,
+  behind: TextWrappingType.NONE,
+  front: TextWrappingType.NONE,
+} as const;
+const SIDES = { left: HorizontalPositionAlign.LEFT, center: HorizontalPositionAlign.CENTER, right: HorizontalPositionAlign.RIGHT } as const;
+
+// An image that is not in the line floats: at the top of its paragraph, on its side of the
+// text column, with the text around it the way `wrap` says.
+function imageFloating(node: JSONContent) {
+  const wrap = node.attrs?.wrap as keyof typeof WRAP_TYPES | "inline" | undefined;
+  if (!wrap || wrap === "inline" || !(wrap in WRAP_TYPES)) return {};
+  return {
+    floating: {
+      horizontalPosition: { relative: HorizontalPositionRelativeFrom.COLUMN, align: SIDES[node.attrs?.side as keyof typeof SIDES] ?? SIDES.left },
+      verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: 0 },
+      wrap: { type: WRAP_TYPES[wrap], side: TextWrappingSide.BOTH_SIDES },
+      behindDocument: wrap === "behind",
+    },
+  };
 }
 
 const textParagraphs = (text: string) => text.split("\n").map((line) => new Paragraph({ children: [new TextRun(line)] }));
@@ -487,7 +539,7 @@ function inline(node: JSONContent, context: Context): ParagraphChild[] {
       height = Math.round((context.contentWidth / width) * height);
       width = context.contentWidth;
     }
-    return [new ImageRun({ type: image.type, data: image.data, transformation: { width, height } })];
+    return [new ImageRun({ type: image.type, data: image.data, transformation: { width, height }, ...imageFloating(node) })];
   }
   if (node.type !== "text" || !node.text) return [];
   // Tabs are their own element in DOCX, not a character.
@@ -655,6 +707,19 @@ const IMAGE_TYPES: Record<string, ImageData["type"]> = {
   "image/bmp": "bmp",
 };
 
+// The picture as something a canvas can draw. An SVG has to go through an <img>: the
+// browser's own decoder for files (createImageBitmap) does not take it.
+async function readPicture(src: string, blob: Blob): Promise<ImageBitmap | HTMLImageElement> {
+  if (!blob.type.includes("svg")) return createImageBitmap(blob);
+  const picture = new Image();
+  picture.src = src;
+  await picture.decode();
+  // An SVG without a size of its own would be 0 x 0.
+  picture.width ||= 300;
+  picture.height ||= 150;
+  return picture;
+}
+
 // Images are fetched up front because the document tree is built synchronously.
 async function loadImages(content: JSONContent): Promise<Map<string, ImageData>> {
   const sources = new Set<string>();
@@ -669,7 +734,7 @@ async function loadImages(content: JSONContent): Promise<Map<string, ImageData>>
     [...sources].map(async (src) => {
       try {
         let blob = await (await fetch(src)).blob();
-        const bitmap = await createImageBitmap(blob);
+        const bitmap = await readPicture(src, blob);
         const { width, height } = bitmap;
         // DOCX has no place for webp, svg and the like: redraw those as png.
         if (!IMAGE_TYPES[blob.type]) {

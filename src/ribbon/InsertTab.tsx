@@ -1,12 +1,12 @@
 import type { Editor } from "@tiptap/core";
-import { ArrowDownToLine, ArrowUpToLine, Hash, ImagePlus, Link, Minus, PanelBottom, PanelTop, SeparatorHorizontal, SquareMenu, Table } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, Hash, ImagePlus, Link, Minus, PanelBottom, PanelTop, SeparatorHorizontal, SquareMenu, Table, Bookmark } from "lucide-react";
 import { useState } from "react";
 import type { NoteKind } from "../editor/Note";
 import { focusNote } from "../editor/NotesList";
 import { insertTable } from "../editor/insertTable";
 import { EDGE_SLOTS, type Edge, type PageSetup, edgeText } from "../editor/pageSetup";
 import { Divider, MenuItem, RibbonGroup, ToolbarButton, ToolbarMenu } from "./controls";
-import { LinkForm, insertImage } from "./forms";
+import { BookmarkForm, LinkForm, insertImage } from "./forms";
 import type { ToolState } from "./toolState";
 
 const ICON = 22;
@@ -60,6 +60,9 @@ export function InsertTab({ editor, state, pageSetup, onPageSetup, onEditEdges }
       <RibbonGroup label="Links">
         <ToolbarMenu label="Link" caption="Link" icon={<Link size={ICON} />} active={state.link !== null}>
           {(close) => <LinkForm editor={editor} current={state.link} close={close} />}
+        </ToolbarMenu>
+        <ToolbarMenu label="Bookmark" caption="Bookmark" icon={<Bookmark size={ICON} />}>
+          {(close) => <BookmarkForm editor={editor} close={close} />}
         </ToolbarMenu>
       </RibbonGroup>
       <Divider />

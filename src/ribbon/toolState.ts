@@ -1,5 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
+import type { ImageSide, ImageWrap } from "../editor/ImageBox";
 import { changeScope } from "../editor/Review";
 import { tableAbilities } from "../editor/tableCommands";
 import { DEFAULT_FONT_SIZE } from "./options";
@@ -49,6 +50,8 @@ function readState(editor: Editor) {
     table: tableAbilities(editor.state),
     canMerge: editor.can().mergeCells(),
     canSplit: editor.can().splitCell(),
+    imageWrap: (image?.wrap ?? "inline") as ImageWrap,
+    imageSide: (image?.side ?? "left") as ImageSide,
     imageWidth: image ? Number(image.width) || 0 : null,
     imageHeight: image ? Number(image.height) || 0 : null,
     bulletList: editor.isActive("bulletList"),
