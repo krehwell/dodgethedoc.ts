@@ -340,6 +340,15 @@ function lineSize(content: JSONContent[], properties: Element | undefined, pkg: 
   const size = texts.length ? Math.min(...texts.map((node) => parseFloat(styleOf(node.marks).fontSize ?? "") || base)) : parseFloat(empty.fontSize ?? "") || base;
   const font: string | undefined = texts.length ? styleOf(texts[0]!.marks).fontFamily : empty.fontFamily;
   const plain = !font || [DEFAULT_FONT.toLowerCase(), "carlito"].includes(font.toLowerCase());
+  // Text without a size takes the size of its paragraph on screen: when that is no longer the
+  // usual size, the text that had it says so itself.
+  if (size !== base) {
+    for (const node of texts) {
+      if (styleOf(node.marks).fontSize) continue;
+      const others = (node.marks ?? []).filter((item) => item.type !== "textStyle");
+      node.marks = [...others, { type: "textStyle", attrs: { ...styleOf(node.marks), fontSize: `${base}pt` } }];
+    }
+  }
   return { ...(size === base ? {} : { markSize: size }), ...(plain ? {} : { markFont: font }) };
 }
 
@@ -936,6 +945,8 @@ function runMarks(run: Element, pkg: Package, isLink: boolean): Mark[] | undefin
 }
 
 function parseImage(drawing: Element, pkg: Package): JSONContent | undefined {
+  // A picture inside a text box belongs to the box, which is read on its own.
+  if (descendants(drawing, "txbxContent").length) return undefined;
   const blip = descendants(drawing, "blip")[0] ?? descendants(drawing, "imagedata")[0];
   const target = pkg.relationships.get(attr(blip, "embed") ?? attr(blip, "id") ?? "");
   const src = target && pkg.images.get(target);
