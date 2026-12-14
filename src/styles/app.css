@@ -1088,6 +1088,13 @@ textarea:focus-visible,
     display: none !important;
   }
 
+  /* Guide lines of tables and text boxes that have no lines in the file. */
+  #print-sheets .table--borderless td,
+  #print-sheets .table--borderless th,
+  #print-sheets .text-box:not([data-border]) {
+    border-color: transparent !important;
+  }
+
   /* The "Page break" marker is a help on screen only. */
   #print-sheets [data-page-break] {
     visibility: hidden;

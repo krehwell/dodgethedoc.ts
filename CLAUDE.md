@@ -47,6 +47,8 @@ src/
     insertTable.ts     insert a table with the cursor in its first cell
     tableCommands.ts   move, duplicate, sort, clear, color, align a row or column
     CellSelecting.ts   select several cells by dragging; CellColor.ts: cell background
+    TableBorders.ts    a table without border lines (faint guide lines on screen)
+    TextBox.ts         Word's text box: a frame with its own blocks in it
     ImageBox.ts        image with corner handles (outline while dragging, applied on release)
     TableRowGroups.ts  regroups rows of tables with merged cells (replaces a buggy library plugin)
     KeepStoredMarks.ts font picked on an empty line survives an alignment/spacing change
@@ -118,13 +120,15 @@ src/
 - Equations, charts, SmartArt, shapes without text and embedded objects are shown (charts: bar,
   line, area, pie, scatter drawn from the file's numbers; other kinds as a labelled box) and saved
   back as they were. They cannot be edited or made here.
-- Text boxes: their text is put in the line of the document, the box is not kept.
+- Text boxes are real boxes (width, fill, line color) but sit in the line of the text: floating
+  position and text wrap are not kept. Width and colors have no controls yet, only "Insert".
 - Lists: numbers continue and start where Word says. Custom number texts ("1.1", "(a)", "Chapter 1"),
   custom bullets and numbered headings are not read.
 - One page setup for the whole document: with several sections the last one is used, columns are
   shown as one column, a different first page or odd/even header is not read.
-- Tables with vertically merged cells use equal column widths. Table borders, cell margins and
-  vertical alignment from Word are not read.
+- Tables with vertically merged cells use equal column widths. Border lines are all or nothing
+  for a table (no single sides, colors or widths). Cell margins and vertical alignment from Word
+  are not read.
 - Draft autosave uses localStorage (about 5 MB), so image-heavy drafts are not kept.
 
 ## Tiptap Pro packages

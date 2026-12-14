@@ -52,11 +52,20 @@ test("a complex Word file is read with its styles, changes, comments, equation a
   expect(chart.preview).toStartWith("<svg");
   expect(chart.preview).toContain(">Sales<");
 
+  // A table that draws no lines, and a text box read once (Word stores a second copy of it).
+  expect(find(content, "table")[0]!.attrs).toEqual({ columnSize: "", borderless: true });
+  const boxes = find(content, "textBox");
+  expect(boxes).toHaveLength(1);
+  expect(boxes[0]!.attrs).toEqual({ width: 200, fill: "#ddebf7", border: null });
+  expect(find(boxes[0]!, "text").map((node) => node.text)).toEqual(["Side note"]);
+
   expect(Object.fromEntries(report.map((item) => [item.label, item.count]))).toEqual({
     "Tracked changes": 2,
     Comments: 1,
     Equations: 1,
     Charts: 1,
+    "Tables without lines, shown with faint guide lines": 1,
+    "Text boxes, placed in the line of the text": 1,
     "Text in columns, shown as one column": 1,
   });
 });

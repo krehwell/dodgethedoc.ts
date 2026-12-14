@@ -517,3 +517,28 @@
   font-weight: 400;
   font-size: 10px;
 }
+
+/* ---------------------------------------------------------------- text boxes, tables without lines */
+
+/* Padding is Word's default inset of a text box. Without a line of its own the box shows a
+   faint dashed frame, so it can still be found. Printing leaves that out. */
+.tiptap .text-box {
+  max-width: 100%;
+  margin: 0 0 8pt;
+  padding: 3.6pt 7.2pt;
+  border: 1px dashed color-mix(in srgb, var(--page-muted) 35%, transparent);
+}
+
+.tiptap .text-box[data-border] {
+  border-style: solid;
+}
+
+.tiptap .text-box > :last-child {
+  margin-bottom: 0;
+}
+
+/* Like Word's "View gridlines": the cells of a table without lines stay visible while editing. */
+.tiptap .table--borderless td,
+.tiptap .table--borderless th {
+  border: 1px dashed color-mix(in srgb, var(--page-muted) 28%, transparent) !important;
+}

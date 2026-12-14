@@ -5,7 +5,8 @@ import type { KeptPart, KeptRelation, WordObjectKind } from "../editor/WordObjec
 import { chartSvg, shapeSvg } from "./drawings";
 import { BASE_LINE, HEADER_FILL, HEADING_LOOK, STYLE_CODE, STYLE_INLINE_CODE, STYLE_QUOTE, STYLE_RULE } from "./exportDocx";
 import { DEFAULT_FONT, EMU_PER_PX, halfPointsToCss, twipsToPx, wordLineToCss } from "./units";
-import { attr, child, children, descendants, hasAncestor, outerXml, parseXml, tag, toggle, val } from "./xml";
+import { TEXT_BOX_BORDER, TEXT_BOX_WIDTH } from "../editor/TextBox";
+import { ancestor, attr, child, children, descendants, hasAncestor, outerXml, parseXml, tag, toggle, val } from "./xml";
 
 // What was found in the file that is worth telling the reader about.
 // "edit": can be changed here. "kept": shown, and saved back untouched. "changed": the editor
@@ -49,6 +50,10 @@ interface Package {
   images: Map<string, string>;
   paragraphStyles: Map<string, ParagraphStyle>;
   runStyles: Map<string, Element[]>;
+  // Table style -> its <w:tblPr> and those of the styles it is based on, and the style of a
+  // table that names none.
+  tableStyles: Map<string, Element[]>;
+  defaultTableStyle: string;
   // The style of a paragraph that names none, and the document-wide defaults (0 or 1 element).
   defaultStyle: string;
   defaults: { paragraph: Element[]; run: Element[] };
@@ -236,10 +241,39 @@ function parseParagraph(element: Element, pkg: Package): Parsed[] {
     }
   });
   for (const box of boxes) {
-    found(pkg, "changed", "Text boxes, their text is placed in the line of the document");
-    result.push(...blockElements(box).flatMap((block) => parseBlock(block, pkg)));
+    found(pkg, "changed", "Text boxes, placed in the line of the text");
+    const inside = group(blockElements(box).flatMap((block) => parseBlock(block, pkg)), pkg);
+    result.push({ node: { type: "textBox", attrs: textBoxLook(box), content: inside.length ? inside : [{ type: "paragraph" }] } });
   }
   return result;
+}
+
+const hexColor = (color: string | undefined) => (color && /^#?[0-9a-f]{6}$/i.test(color) ? `#${color.replace("#", "").toLowerCase()}` : undefined);
+// A length from a VML style ("width:120pt;height:60pt") in px, 0 when it is not there in points.
+const vmlLength = (shape: Element | undefined, name: string) =>
+  Math.round(parseFloat((attr(shape, "style") ?? "").match(new RegExp(`(?:^|;)\\s*${name}:\\s*([\\d.]+)pt`))?.[1] ?? "") / 0.75) || 0;
+
+// Width, fill and line color of a text box, from the drawing (<wps:wsp>) or the older VML
+// shape it sits in. Without a color of its own a text box has Word's black line and no fill.
+function textBoxLook(box: Element): Record<string, unknown> {
+  const drawing = ancestor(box, "wsp");
+  if (drawing) {
+    const properties = child(drawing, "spPr");
+    const line = child(properties, "ln");
+    const color = (holder: Element | undefined) => hexColor(val(holder && descendants(holder, "srgbClr")[0]));
+    const frame = ancestor(drawing, "inline") ?? ancestor(drawing, "anchor");
+    return {
+      width: Math.round(Number(attr(child(frame, "extent"), "cx")) / EMU_PER_PX) || TEXT_BOX_WIDTH,
+      fill: color(child(properties, "solidFill")) ?? null,
+      border: child(line, "noFill") ? null : (color(line) ?? TEXT_BOX_BORDER),
+    };
+  }
+  const shape = ancestor(box, "shape") ?? ancestor(box, "rect") ?? ancestor(box, "roundrect");
+  return {
+    width: vmlLength(shape, "width") || TEXT_BOX_WIDTH,
+    fill: attr(shape, "filled") === "f" ? null : (hexColor(attr(shape, "fillcolor")) ?? null),
+    border: attr(shape, "stroked") === "f" ? null : (hexColor(attr(shape, "strokecolor")) ?? TEXT_BOX_BORDER),
+  };
 }
 
 // The value from the most specific source that has one. Sources go from the document
@@ -305,6 +339,12 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
   // Cells that continue a vertical merge are dropped and counted into the cell that started it.
   const open: (JSONContent | undefined)[] = [];
 
+  // A table has lines when its own settings or its style draw some, or when a cell does.
+  const drawn = (borders: Element | undefined) => !!borders && children(borders).some((side) => !["none", "nil"].includes(val(side) ?? "none"));
+  const tableProperties = child(element, "tblPr");
+  const styled = pkg.tableStyles.get(val(child(tableProperties, "tblStyle")) ?? pkg.defaultTableStyle) ?? [];
+  let borderless = !drawn(resolve([...styled, ...(tableProperties ? [tableProperties] : [])], (item) => child(item, "tblBorders")));
+
   const emptyCell = (colspan: number): JSONContent => ({
     type: "tableCell",
     attrs: { colspan, rowspan: 1 },
@@ -325,6 +365,7 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
       const properties = child(cell, "tcPr");
       const colspan = Number(val(child(properties, "gridSpan"))) || 1;
       const merge = child(properties, "vMerge");
+      if (drawn(child(properties, "tcBorders"))) borderless = false;
       const continues = merge && (val(merge) ?? "continue") === "continue";
       const origin = open[column];
       if (continues && origin) {
@@ -348,7 +389,8 @@ function parseTable(element: Element, pkg: Package): JSONContent | undefined {
     return { type: "tableRow", content: cells };
   });
   const filled = rows.filter((row) => row.content.length > 0);
-  return filled.length ? { type: "table", attrs: { columnSize }, content: filled } : undefined;
+  if (borderless) found(pkg, "edit", "Tables without lines, shown with faint guide lines");
+  return filled.length ? { type: "table", attrs: { columnSize, ...(borderless ? { borderless } : {}) }, content: filled } : undefined;
 }
 
 // Rows of a table, also when Word wrapped them in a content control or custom XML.
@@ -647,11 +689,9 @@ function parseObject(element: Element, pkg: Package): JSONContent | undefined {
   found(pkg, "kept", OBJECT_LABELS[kind]);
 
   const extent = descendants(element, "extent")[0];
-  // VML sizes are in the style: "width:120pt;height:60pt".
-  const css = attr(descendants(element, "shape")[0], "style") ?? "";
-  const points = (name: string) => Math.round(parseFloat(css.match(new RegExp(`(?:^|;)\\s*${name}:\\s*([\\d.]+)pt`))?.[1] ?? "") / 0.75);
-  const width = Math.round(Number(attr(extent, "cx")) / EMU_PER_PX) || points("width") || 240;
-  const height = Math.round(Number(attr(extent, "cy")) / EMU_PER_PX) || points("height") || 120;
+  const shape = descendants(element, "shape")[0];
+  const width = Math.round(Number(attr(extent, "cx")) / EMU_PER_PX) || vmlLength(shape, "width") || 240;
+  const height = Math.round(Number(attr(extent, "cy")) / EMU_PER_PX) || vmlLength(shape, "height") || 120;
 
   const node: JSONContent = { type: "wordObject", attrs: { kind, xml: "", relations: [], parts: [], preview: "", width, height } };
   pkg.objects.push({ node, element });
@@ -762,11 +802,14 @@ async function readImages(zip: JSZip, relationships: Map<string, string>): Promi
 
 const present = <T>(item: T | undefined): item is T => item !== undefined;
 
-async function readStyles(zip: JSZip): Promise<Pick<Package, "paragraphStyles" | "runStyles" | "defaultStyle" | "defaults">> {
+type Styles = Pick<Package, "paragraphStyles" | "runStyles" | "tableStyles" | "defaultStyle" | "defaultTableStyle" | "defaults">;
+
+async function readStyles(zip: JSZip): Promise<Styles> {
   const paragraphStyles = new Map<string, ParagraphStyle>();
   const runStyles = new Map<string, Element[]>();
+  const tableStyles = new Map<string, Element[]>();
   const xml = await zip.file("word/styles.xml")?.async("text");
-  if (!xml) return { paragraphStyles, runStyles, defaultStyle: "", defaults: { paragraph: [], run: [] } };
+  if (!xml) return { paragraphStyles, runStyles, tableStyles, defaultStyle: "", defaultTableStyle: "", defaults: { paragraph: [], run: [] } };
   const root = parseXml(xml);
   const documentDefaults = descendants(root, "docDefaults")[0];
   const defaults = {
@@ -774,13 +817,16 @@ async function readStyles(zip: JSZip): Promise<Pick<Package, "paragraphStyles" |
     run: [child(child(documentDefaults, "rPrDefault"), "rPr")].filter(present),
   };
   let defaultStyle = "";
+  let defaultTableStyle = "";
 
   const byId = new Map<string, Element>();
   for (const style of descendants(root, "style")) {
     const id = attr(style, "styleId");
     if (!id) continue;
     byId.set(id, style);
-    if (attr(style, "type") === "paragraph" && ["1", "true"].includes(attr(style, "default") ?? "")) defaultStyle = id;
+    if (!["1", "true"].includes(attr(style, "default") ?? "")) continue;
+    if (attr(style, "type") === "paragraph") defaultStyle = id;
+    if (attr(style, "type") === "table") defaultTableStyle = id;
   }
   // A style and everything it is based on, base style first.
   const chain = (id: string): Element[] => {
@@ -799,6 +845,7 @@ async function readStyles(zip: JSZip): Promise<Pick<Package, "paragraphStyles" |
       runStyles.set(id, styles.map((item) => child(item, "rPr")).filter(present));
       continue;
     }
+    if (attr(style, "type") === "table") tableStyles.set(id, styles.map((item) => child(item, "tblPr")).filter(present));
     if (attr(style, "type") !== "paragraph") continue;
 
     const resolved: ParagraphStyle = {
@@ -825,7 +872,7 @@ async function readStyles(zip: JSZip): Promise<Pick<Package, "paragraphStyles" |
     }
     paragraphStyles.set(id, resolved);
   }
-  return { paragraphStyles, runStyles, defaultStyle, defaults };
+  return { paragraphStyles, runStyles, tableStyles, defaultStyle, defaultTableStyle, defaults };
 }
 
 const LIST_TYPES: Record<string, string | null> = {

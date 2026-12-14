@@ -44,6 +44,7 @@ function readState(editor: Editor) {
     subscript: editor.isActive("subscript"),
     link: editor.isActive("link") ? ((editor.getAttributes("link").href as string) ?? "") : null,
     inTable: editor.isActive("table"),
+    tableBorderless: !!editor.getAttributes("table").borderless,
     // What the table tools can do at the cursor, null outside a table.
     table: tableAbilities(editor.state),
     canMerge: editor.can().mergeCells(),

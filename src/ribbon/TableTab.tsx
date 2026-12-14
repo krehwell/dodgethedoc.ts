@@ -12,6 +12,7 @@ import {
   BetweenVerticalStart,
   Columns3,
   Copy,
+  Grid2x2,
   PanelLeft,
   PanelTop,
   TableCellsMerge,
@@ -62,6 +63,7 @@ export function TableTab({ editor, state }: { editor: Editor; state: ToolState }
       </RibbonGroup>
       <Divider />
       <RibbonGroup label="Table">
+        <ToolbarButton label="Border lines" active={!state.tableBorderless} onClick={() => chain().updateAttributes("table", { borderless: !state.tableBorderless }).run()}><Grid2x2 size={ICON} /></ToolbarButton>
         <ToolbarButton label="Distribute columns evenly" disabled={able?.evenColumns} onClick={() => distributeColumns(editor)}><Columns3 size={ICON} /></ToolbarButton>
         <ToolbarButton label="Delete table" onClick={() => chain().deleteTable().run()}><Trash2 size={ICON} /></ToolbarButton>
       </RibbonGroup>

@@ -1,6 +1,6 @@
 // Builds a Word file with the things the editor does not make itself: styles and a theme,
 // tracked changes, a comment, an equation, a chart with its data, a list that goes on after
-// other text. Used by complex.test.ts, and saved as samples/complex-word-file.docx with:
+// other text, a table without lines and a text box. Used by complex.test.ts, and saved as samples/complex-word-file.docx with:
 //   bun -e 'import("./src/docx/complexWordFile.ts").then(async (m) => Bun.write("samples/complex-word-file.docx", await m.wordFile()))'
 import JSZip from "jszip";
 
@@ -14,6 +14,15 @@ const CHART_DRAWING =
   '<w:drawing><wp:inline><wp:extent cx="3810000" cy="2286000"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
   '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId7"/></a:graphicData></a:graphic></wp:inline></w:drawing>';
 
+// A text box the way Word writes it: the drawing, and a second copy for old versions.
+const BOX_TEXT = `<w:txbxContent><w:p>${run("Side note")}</w:p></w:txbxContent>`;
+const TEXT_BOX =
+  '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="wps"><w:drawing><wp:inline><wp:extent cx="1905000" cy="571500"/>' +
+  '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">' +
+  `<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:spPr><a:solidFill><a:srgbClr val="DDEBF7"/></a:solidFill><a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx>${BOX_TEXT}</wps:txbx></wps:wsp>` +
+  `</a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml"><v:textbox>${BOX_TEXT}</v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent>`;
+const cell = (text: string) => `<w:tc><w:p>${run(text)}</w:p></w:tc>`;
+
 const DOCUMENT_XML = `<?xml version="1.0" encoding="UTF-8"?><w:document ${W}><w:body>
 <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>${run("Report")}</w:p>
 <w:p>${run("kept ")}<w:ins w:id="1" w:author="Ana" w:date="2026-01-02T03:04:05Z">${run("added")}</w:ins><w:del w:id="2" w:author="Ben" w:date="2026-01-03T03:04:05Z"><w:r><w:delText>removed</w:delText></w:r></w:del><w:commentRangeStart w:id="5"/>${run("noted")}<w:commentRangeEnd w:id="5"/><w:r><w:commentReference w:id="5"/></w:r>${run("secret", "<w:vanish/>")}${run("shout", "<w:caps/>")}<w:r><w:sym w:font="Symbol" w:char="03B1"/></w:r></w:p>
@@ -23,6 +32,8 @@ ${listItem("fourth")}
 <w:p>${FRACTION}</w:p>
 <w:p><w:r>${CHART_DRAWING}</w:r></w:p>
 <w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6"/></w:pBdr></w:pPr></w:p>
+<w:tbl><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr>${cell("Name")}${cell("Ana")}</w:tr></w:tbl>
+<w:p><w:r>${TEXT_BOX}</w:r></w:p>
 <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:cols w:num="2"/></w:sectPr>
 </w:body></w:document>`;
 

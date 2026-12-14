@@ -32,12 +32,15 @@ import {
   Tab,
   TabStopType,
   Table,
+  TableBorders,
   TableCell,
   TableRow,
   TextRun,
   WidthType,
+  createVmlShape,
 } from "docx";
 import { type Edge, type PageSetup, pageDimensions } from "../editor/pageSetup";
+import { TEXT_BOX_WIDTH } from "../editor/TextBox";
 import type { KeptPart, KeptRelation } from "../editor/WordObject";
 import {
   DEFAULT_FONT,
@@ -114,8 +117,9 @@ interface Context {
   footnotes: Record<number, { children: Paragraph[] }>;
   endnotes: Record<number, { children: Paragraph[] }>;
   comments: CommentRanges;
-  // Tracked changes need an id that is unique in the file.
+  // Tracked changes need an id that is unique in the file, text boxes too.
   nextChange: number;
+  nextTextBox: number;
   // Relationships and files of the kept Word objects, added to the package at the end.
   kept: { objects: number; relations: KeptRelation[]; parts: Map<string, KeptPart> };
 }
@@ -138,6 +142,7 @@ export async function exportDocx(content: JSONContent, setup: PageSetup): Promis
     endnotes: {},
     comments: commentRanges(content),
     nextChange: 1,
+    nextTextBox: 1,
     kept: { objects: 0, relations: [], parts: new Map() },
   };
   // Built first: walking the body fills in the notes used below.
@@ -246,6 +251,8 @@ function block(node: JSONContent, context: Context, extra: IParagraphOptions): B
       return [new Paragraph({ children: [new PageBreak()] })];
     case "table":
       return [table(node, context)];
+    case "textBox":
+      return [textBox(node, context)];
     default:
       // Unknown block: keep its text rather than drop it.
       return node.content ? blocks(node.content, context, extra) : [];
@@ -348,9 +355,34 @@ function table(node: JSONContent, context: Context): Table {
   });
   return new Table({
     rows,
+    ...(node.attrs?.borderless ? { borders: TableBorders.NONE } : {}),
     width: { size: 100, type: WidthType.PERCENTAGE },
     ...(columns.length ? { columnWidths: columns } : {}),
   });
+}
+
+// A text box, the way Word itself still writes one for older versions: a VML shape that
+// holds the paragraphs. It grows with its text.
+function textBox(node: JSONContent, context: Context): Paragraph {
+  const { width, fill, border } = (node.attrs ?? {}) as { width?: number; fill?: string | null; border?: string | null };
+  const fillColor = fill ? cssColorToHex(fill) : undefined;
+  const strokeColor = border ? cssColorToHex(border) : undefined;
+  const wrap = (name: string, attributes: Record<string, string> | undefined, children: readonly object[]) => {
+    const element = new ImportedXmlComponent(name, attributes);
+    for (const item of children) element.push(item as ImportedXmlComponent);
+    return element;
+  };
+  const shape = createVmlShape({
+    id: `textbox${context.nextTextBox++}`,
+    type: "#_x0000_t202",
+    style: { width: `${(Number(width) || TEXT_BOX_WIDTH) * 0.75}pt` },
+    filled: !!fillColor,
+    ...(fillColor ? { fillColor: `#${fillColor}` } : {}),
+    stroked: !!strokeColor,
+    ...(strokeColor ? { strokeColor: `#${strokeColor}` } : {}),
+    children: [wrap("v:textbox", { style: "mso-fit-shape-to-text:t" }, [wrap("w:txbxContent", undefined, blocks(node.content ?? [{ type: "paragraph" }], context))])],
+  });
+  return new Paragraph({ children: [wrap("w:r", undefined, [wrap("w:pict", undefined, [shape])]) as unknown as ParagraphChild] });
 }
 
 // ---------------------------------------------------------------- inline content

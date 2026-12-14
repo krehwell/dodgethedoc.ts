@@ -1,5 +1,5 @@
 import type { Editor } from "@tiptap/core";
-import { ArrowDownToLine, ArrowUpToLine, Hash, ImagePlus, Link, Minus, PanelBottom, PanelTop, SeparatorHorizontal, Table } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, Hash, ImagePlus, Link, Minus, PanelBottom, PanelTop, SeparatorHorizontal, SquareMenu, Table } from "lucide-react";
 import { useState } from "react";
 import type { NoteKind } from "../editor/Note";
 import { focusNote } from "../editor/NotesList";
@@ -85,6 +85,7 @@ export function InsertTab({ editor, state, pageSetup, onPageSetup, onEditEdges }
       <Divider />
       <RibbonGroup label="Elements">
         <ToolbarButton label="Divider" caption="Divider" onClick={() => chain().setHorizontalRule().run()}><Minus size={ICON} /></ToolbarButton>
+        <ToolbarButton label="Text box" caption="Text box" onClick={() => chain().insertTextBox().run()}><SquareMenu size={ICON} /></ToolbarButton>
       </RibbonGroup>
       <Divider />
       <RibbonGroup label="Notes">

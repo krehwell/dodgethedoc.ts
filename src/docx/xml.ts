@@ -24,12 +24,15 @@ export function descendants(parent: Element | Document, name?: string): Element[
   return found;
 }
 
-export function hasAncestor(element: Element, name: string): boolean {
+// The nearest element around `element` with this name.
+export function ancestor(element: Element, name: string): Element | undefined {
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    if (tag(parent) === name) return true;
+    if (tag(parent) === name) return parent;
   }
-  return false;
+  return undefined;
 }
+
+export const hasAncestor = (element: Element, name: string) => ancestor(element, name) !== undefined;
 
 // Attribute by local name ("val" for w:val).
 export function attr(element: Element | undefined | null, name: string): string | undefined {

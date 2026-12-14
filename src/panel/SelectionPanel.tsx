@@ -41,6 +41,7 @@ const NODE_LABELS: Record<string, string> = {
   tableHeader: "Header cell",
   image: "Image",
   math: "Equation",
+  textBox: "Text box",
   wordObject: "Word object",
 };
 

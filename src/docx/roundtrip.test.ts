@@ -78,6 +78,13 @@ const DOCUMENT: JSONContent = {
         { type: "tableRow", content: [cell("tableCell", "x", { background: "#fef08a" }), cell("tableCell", "y")] },
       ],
     },
+    {
+      type: "table",
+      attrs: { columnSize: "", borderless: true },
+      content: [{ type: "tableRow", content: [cell("tableCell", "no"), cell("tableCell", "lines")] }],
+    },
+    { type: "textBox", attrs: { width: 200, fill: "#fef08a", border: null }, content: [paragraph({}, text("in a box", { type: "bold" })), paragraph({}, text("second line"))] },
+    { type: "textBox", attrs: { width: 320, fill: null, border: "#1d4ed8" }, content: [paragraph({ textAlign: "center" }, text("framed"))] },
     paragraph({}, text("the end")),
   ],
 };

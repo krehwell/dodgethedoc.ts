@@ -20,7 +20,9 @@ import { ParagraphFormat } from "./ParagraphFormat";
 import { type PageSetup, paginationOptions } from "./pagination";
 import { RestoreCaret } from "./RestoreCaret";
 import { Review } from "./Review";
+import { TableBorders } from "./TableBorders";
 import { TableRowGroups } from "./TableRowGroups";
+import { TextBox } from "./TextBox";
 import { MathNode, WordObject } from "./WordObject";
 
 // Every extension the editor uses, in one place. The DOCX import and export
@@ -44,6 +46,8 @@ export function createExtensions(pageSetup: PageSetup) {
     TableKitPlus.configure({ table: { resizable: true, borderColor: "var(--table-border)" } as TablePlusOptions }),
     TableRowGroups,
     CellColor,
+    TableBorders,
+    TextBox,
     CellSelecting,
     KeepStoredMarks,
     RestoreCaret,
