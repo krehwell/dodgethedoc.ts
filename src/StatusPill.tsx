@@ -16,6 +16,16 @@ export function StatusPill({ words, page, pages, view }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const percent = Math.round(view.zoom * 100);
 
+  // A long document is laid out page by page, and the count jumps around until that is done
+  // (a file with large pictures shows a thousand pages for a moment). A jump is only shown
+  // once it has held still; a page more or less from typing is shown at once.
+  const [steady, setSteady] = useState(pages);
+  useEffect(() => {
+    if (Math.abs(pages - steady) <= 1) return setSteady(pages);
+    const timer = setTimeout(() => setSteady(pages), 800);
+    return () => clearTimeout(timer);
+  }, [pages, steady]);
+
   useEffect(() => {
     if (!open) return;
     const close = (event: Event) => {
@@ -51,7 +61,7 @@ export function StatusPill({ words, page, pages, view }: Props) {
         </div>
       )}
       <button type="button" className="pill-button" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}>
-        Page {page} of {pages} · {words} {words === 1 ? "word" : "words"} · {percent}%
+        {steady === pages ? `Page ${page} of ${pages}` : "Laying out pages…"} · {words} {words === 1 ? "word" : "words"} · {percent}%
         <ChevronDown size={14} />
       </button>
     </div>

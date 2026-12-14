@@ -32,6 +32,8 @@ export function App() {
   const [counts, setCounts] = useState({ words: 0, characters: 0 });
   const canvas = useRef<HTMLElement>(null);
   const [message, setMessage] = useState("");
+  // What the app is doing when it takes a while ("Opening report.docx…").
+  const [busy, setBusy] = useState("");
   const [pages, setPages] = useState(1);
   // What the file opened last holds beyond plain text. Shown until dismissed.
   const [report, setReport] = useState<{ name: string; items: ReportItem[] } | null>(null);
@@ -125,6 +127,8 @@ export function App() {
     } catch (error) {
       console.error(error);
       setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy("");
     }
   }, []);
 
@@ -145,7 +149,12 @@ export function App() {
       if (!editor || !confirmDiscard()) return;
       const file = await openDocx();
       if (!file) return;
-      const imported = await importDocx(file.data);
+      // A large file takes seconds: say so, and let the screen show it before the work starts.
+      setBusy(`Opening ${file.name}…`);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const imported = await importDocx(file.data).catch((error: unknown) => {
+        throw new Error(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
+      });
       editor.commands.setContent(imported.content);
       setPageSetup(imported.pageSetup);
       setFileName(file.name);
@@ -220,7 +229,9 @@ export function App() {
   // The page whose top half is in view.
   const onScroll = (event: React.UIEvent<HTMLElement>) =>
     setPage(Math.min(pages, Math.floor((event.currentTarget.scrollTop + event.currentTarget.clientHeight / 2) / ((sheet.height + PAGE_GAP) * zoom)) + 1));
-  const status = message && !message.startsWith("Saved")
+  const status = busy
+    ? { text: busy, tone: "dirty" as const }
+    : message && !message.startsWith("Saved")
     ? { text: message, tone: "error" as const }
     : { text: `${fileName} · ${dirty ? "Unsaved changes" : "Saved"}`, tone: dirty ? ("dirty" as const) : ("ok" as const) };
 
