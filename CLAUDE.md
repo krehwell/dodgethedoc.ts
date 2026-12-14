@@ -55,7 +55,7 @@ src/
     Links.ts           links like Word: Ctrl+click follows, Ctrl+K edits, bookmarks to jump to
     TableRowGroups.ts  regroups rows of tables with merged cells (replaces a buggy library plugin)
     KeepStoredMarks.ts font picked on an empty line survives an alignment/spacing change
-    RestoreCaret.ts    puts the caret back when the editor is focused without one
+    RestoreCaret.ts    puts the caret back when the editor is focused without one, keeps it on a click in a page margin
   docx/
     exportDocx.ts      editor JSON -> .docx (docx library)
     importDocx.ts      .docx -> editor JSON (own reader on JSZip + DOMParser)

@@ -13,6 +13,14 @@ export const RestoreCaret = Extension.create({
         key: new PluginKey("restoreCaret"),
         props: {
           handleDOMEvents: {
+            // Like Word: a click on the header, footer or the strip between two pages leaves the
+            // caret alone. All of them sit at the start of the document for ProseMirror, so
+            // without this the caret, and the view with it, jumps to the first page.
+            mousedown(_view, event) {
+              if (!(event.target as HTMLElement).closest(".rm-page-header, .rm-page-footer, .rm-pagination-gap")) return false;
+              event.preventDefault();
+              return true;
+            },
             focus(view) {
               // After the browser and ProseMirror had their turn to place the caret.
               setTimeout(() => {
