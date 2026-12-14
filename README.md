@@ -28,6 +28,7 @@ dodgethedoc is a Word alternative that is one web page: open it, pick your file,
 - 🎀 A ribbon you already know: Home, Insert, Layout, View, plus a Table tab that shows up when you are in a table.
 - 🧰 A side panel that follows you: click text, an image or a table and it shows what you can do with it.
 - 🧾 Opens the hard files too: tracked changes you can accept or reject, comments, equations, charts, text boxes. What it cannot edit it shows and saves back untouched, and it tells you so when the file opens.
+- 🎓 Your thesis looks like your thesis: the table of contents lines up with its page numbers, "CHAPTER 1" and "1.1" keep their numbers, tables keep their Word style, line color, column widths and merged headers.
 - 📊 Tables that do the work: a grip for the exact row and column you point at, also under merged cells, to insert, move, duplicate, sort, color and delete. Drag over cells to merge them.
 - 🖼️ Images like in Word: resize from the corners, then pick how text goes around them: in line, square, tight, top and bottom, behind or in front of the text.
 - 🔗 Links like in Word: Ctrl+K to add one, Ctrl+click to follow it, a small card to edit or remove it. Bookmarks let a link jump to a place in the same document.

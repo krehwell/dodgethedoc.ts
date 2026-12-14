@@ -40,14 +40,16 @@ src/
     pagination.ts      page setup -> tiptap-pagination-plus options
     PageBreak.ts       manual page break node
     LineHeight.ts      line spacing as a paragraph attribute
-    ParagraphFormat.ts indents, space before/after, background of a paragraph; Caps.ts: all/small caps
+    ParagraphFormat.ts indents, space before/after, background, border lines, text size of a paragraph
+    TabStops.ts        Word's tab stops (left, center, right, dot leaders); Caps.ts: all/small caps
     Review.ts          tracked changes (insertion, deletion) and comments as marks, accept/reject
     WordObject.ts      what the editor cannot edit: equations, charts, SmartArt, shapes (kept as XML)
     Note.ts            footnote / endnote inline node
     insertTable.ts     insert a table with the cursor in its first cell
     tableCommands.ts   move, duplicate, sort, clear, color, align a row or column
-    CellSelecting.ts   select several cells by dragging; CellColor.ts: cell background
-    TableBorders.ts    a table without border lines (faint guide lines on screen)
+    CellSelecting.ts   select several cells by dragging
+    CellColor.ts       look of a cell: background, text in the middle or at the bottom, sides without a line
+    TableBorders.ts    look of a table: no lines (faint guide lines on screen), line color, width, side
     TextBox.ts         Word's text box: a frame with its own blocks in it
     ImageBox.ts        image with corner handles (outline while dragging, applied on release) and Word's text wrap
     Links.ts           links like Word: Ctrl+click follows, Ctrl+K edits, bookmarks to jump to
@@ -114,8 +116,11 @@ src/
   and row height; the Design tab; columns and section breaks; checklist;
   multiple-pages and pageless view.
 - Font, size, color, spacing and indents from Word styles and the theme fonts are applied as
-  direct formatting on the text. Theme colors without a written value, tints, paragraph borders
-  (except a divider line), tab stops and a non-bold heading style are not.
+  direct formatting on the text. Theme colors without a written value, tints and a non-bold
+  heading style are not.
+- Paragraphs: "at least" line spacing is read as single. A right indent is not drawn on a
+  paragraph with a right tab stop. A paragraph with a hanging indent or a floated image moves
+  to the next page as a whole. Decimal and bar tab stops are read as left ones.
 - Tracked changes are shown and can be accepted or rejected, but typing is not tracked. Changes
   to formatting, tables and paragraph marks are not read.
 - Comments are plain text. Replies show as their own comments, "resolved" is not kept.
@@ -124,13 +129,17 @@ src/
   back as they were. They cannot be edited or made here.
 - Text boxes are real boxes (width, fill, line color) but sit in the line of the text: floating
   position and text wrap are not kept. Width and colors have no controls yet, only "Insert".
-- Lists: numbers continue and start where Word says. Custom number texts ("1.1", "(a)", "Chapter 1"),
-  custom bullets and numbered headings are not read.
+- Lists: numbers continue and start where Word says. Custom number texts ("(a)", "Step 1") and
+  custom bullets are not read. A numbered heading ("CHAPTER 1", "1.1") gets its number as fixed
+  text: it does not count on when headings are added or moved here.
 - One page setup for the whole document: with several sections the last one is used, columns are
   shown as one column, a different first page or odd/even header is not read.
-- Tables with vertically merged cells use equal column widths. Border lines are all or nothing
-  for a table (no single sides, colors or widths). Cell margins and vertical alignment from Word
-  are not read.
+- Tables: one line color and one line width per table, a cell can leave sides without a line.
+  Of a Word table style the fills and text looks are read (header row, banded rows, first
+  column), its border lines for single places are not. Cell margins, row heights, "no wrap"
+  and a table that text flows around are not read. A table inside a cell fills the cell. The
+  table library needs a column for every cell of the widest row, so grid columns under 2 px
+  are joined with their neighbor.
 - Images: Word's six wrap options with a side (left, center, right). No free dragging: a distance
   from Word becomes the nearest side. Tight looks like Square, Through is read as Tight. Text
   flows beside an image only in the image's own paragraph. Behind / in front start at the top
